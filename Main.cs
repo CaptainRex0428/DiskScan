@@ -19,7 +19,7 @@ using System.Windows.Interop;
 [assembly:AssemblyTitle("DiskScan")]
 [assembly:AssemblyDescription("本地文件搜索、磁盘空间分析与游戏资产预览")]
 [assembly:AssemblyProduct("DiskScan")]
-[assembly:AssemblyVersion("1.2.0.0")]
+[assembly:AssemblyVersion("1.3.0.0")]
 
 namespace DiskScan {
     internal class Program {
@@ -159,6 +159,8 @@ namespace DiskScan {
         }
         void KeyPress(object sender,KeyEventArgs e) {
             if(removing){e.Handled=true;return;}
+            if(player!=null&&!input.IsKeyboardFocusWithin&&Keyboard.Modifiers==ModifierKeys.None &&
+                player.KeyDown(e.Key,e.IsRepeat)){e.Handled=true;return;}
             bool ctrl=(Keyboard.Modifiers&ModifierKeys.Control)!=0;
             if(e.Key==Key.F&&ctrl){input.Focus();input.SelectAll();}
             else if(e.Key==Key.Escape && expanded){Expand(false);}
@@ -475,8 +477,8 @@ namespace DiskScan {
         }
         void Details() {
             var info=new StringBuilder();
-            info.AppendLine("DiskScan   ·   本地索引  1.2\n");
-            info.AppendLine("切换「资产预览」或选中文件按空格。上下键切换，空格放大。");
+            info.AppendLine("DiskScan   ·   本地索引  1.3\n");
+            info.AppendLine("「资产预览」中用上下键切换文件。空格播放或暂停媒体，其他预览用空格放大。");
             foreach(var v in Volumes()) {
                 var idx=v.Active;
                 info.AppendLine(v.Root+"     "+(idx==null?"尚未扫描":!idx.Done?"扫描中":idx.Stamp.ToString("yyyy-MM-dd HH:mm:ss")));
@@ -548,5 +550,3 @@ namespace DiskScan {
         }
     }
 }
-
-

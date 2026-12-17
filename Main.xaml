@@ -92,6 +92,9 @@
     </Border>
     <StackPanel DockPanel.Dock="Bottom" Margin="0,10,0,14">
      <Border BorderBrush="#DAE2EE" BorderThickness="0,1,0,0" Margin="5,0,5,10"/>
+     <Button Name="Plugins" HorizontalContentAlignment="Left" Padding="9,7" ToolTip="设置本地 Blender 和 Unreal Engine 解码程序">
+      <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource glyph}" Text="&#xE713;"/><TextBlock Text="解码插件" Margin="10,0,0,0"/></StackPanel>
+     </Button>
      <Button Name="Bin" HorizontalContentAlignment="Left" Padding="9,7" ToolTip="在资源管理器中查看并还原删除的项目">
       <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource glyph}" Text="&#xE74D;"/><TextBlock Text="打开回收站" Margin="10,0,0,0"/></StackPanel>
      </Button>
@@ -220,7 +223,7 @@
     <Button Name="FormatMenu" DockPanel.Dock="Right" Margin="8,0,0,0" Style="{StaticResource outline}" Padding="11,3">
      <StackPanel Orientation="Horizontal"><TextBlock Text="全部格式" Name="FormatText"/><TextBlock Style="{StaticResource glyph}" Text="&#xE70D;" Margin="8,0,0,0" FontSize="10"/></StackPanel>
     </Button>
-    <Button Name="Mini" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="9,3" Style="{StaticResource outline}" ToolTip="按需载入当前列表可见行的贴图、Unreal 和 Blender 缩略图">
+    <Button Name="Mini" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="9,3" Style="{StaticResource outline}" ToolTip="按需载入可见贴图的小图。模型和引擎资产只在选中时解码。">
      <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource glyph}" Text="&#xEB9F;"/><TextBlock Text="缩略图" Margin="6,0,0,0"/></StackPanel>
     </Button>
     <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left">
@@ -232,7 +235,7 @@
     <Border Grid.Column="1" Name="Inspector" Visibility="Collapsed" Margin="14,0,0,12" BorderThickness="1" BorderBrush="#DEE5F0" CornerRadius="11">
      <DockPanel Margin="14,12">
       <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10">
-       <Button DockPanel.Dock="Right" Name="ExpandPreview" Padding="7" ToolTip="展开或收起预览 (空格)">
+       <Button DockPanel.Dock="Right" Name="ExpandPreview" Padding="7" ToolTip="展开或收起预览">
         <TextBlock Style="{StaticResource glyph}" Name="ExpandIcon" Text="&#xE740;"/>
        </Button>
        <StackPanel>
@@ -350,4 +353,3 @@
   </Grid>
  </Grid>
 </Window>
-

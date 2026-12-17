@@ -22,14 +22,15 @@ namespace DiskScan {
             main.Window.WindowStartupLocation=WindowStartupLocation.Manual;
             main.Window.Left=-32000;main.Window.Top=-32000;
             main.Window.ShowInTaskbar=false;main.Window.ShowActivated=false;
-            main.Window.ContentRendered+=(s,e)=>main.TestPreview(fixture,dir);
+            main.Window.ContentRendered+=(s,e)=>main.TestPreview(fixture,dir,args.Length>1&&args[1]!="--large"?Path.GetFullPath(args[1]):null,args.Contains("--large"));
             return app.Run(main.Window);
         }
         static void Create(string dir) {
             File.WriteAllText(Path.Combine(dir,"SM_Crate.obj"),"v -1 -1 -1\nv 1 -1 -1\nv 1 1 -1\nv -1 1 -1\nv -1 -1 1\nv 1 -1 1\nv 1 1 1\nv -1 1 1\nf 1 4 3 2\nf 5 6 7 8\nf 1 5 8 4\nf 2 3 7 6\nf 1 2 6 5\nf 3 4 8 7\n");
             File.WriteAllText(Path.Combine(dir,"Enemy.prefab"),"%YAML 1.1\n--- !u!1 &1\nGameObject:\n  m_Name: Enemy\n--- !u!4 &2\nTransform:\n  m_GameObject: {fileID: 1}\n  m_Father: {fileID: 0}\n--- !u!1 &3\nGameObject:\n  m_Name: Helmet\n--- !u!4 &4\nTransform:\n  m_GameObject: {fileID: 3}\n  m_Father: {fileID: 2}\n");
             File.WriteAllText(Path.Combine(dir,"Metal.mat"),"%YAML 1.1\n--- !u!21 &300\nMaterial:\n  m_Name: Metal\n  - _Smoothness: 0.35\n");
-            File.WriteAllText(Path.Combine(dir,"Outline.usf"),"float4 MainPS(float2 uv) : SV_Target {\n  return float4(uv, 0.5, 1.0);\n}\n");
+            File.WriteAllText(Path.Combine(dir,"Outline.usf"),"float4 MainPS(float2 uv) : SV_Target {\n  return float4(uv, 0.5, 1.0);\n}\n"+
+                string.Concat(Enumerable.Repeat("// long shader source\n",12000))+"// EOF");
             File.WriteAllText(Path.Combine(dir,"Unknown.dat"),"filtered");
             var pixels=new byte[256*256*4];
             for(int i=0;i<65536;i++){
@@ -41,24 +42,47 @@ namespace DiskScan {
             var encoder=new PngBitmapEncoder();encoder.Frames.Add(BitmapFrame.Create(image));
             string png=Path.Combine(dir,"T_Orb_Mask.png");
             using(var file=File.Create(png))encoder.Save(file);
-            using(var w=new BinaryWriter(File.Create(Path.Combine(dir,"T_Orb.uasset")))) {
-                byte[] data=File.ReadAllBytes(png);
-                w.Write(0x9e2a83c1);w.Write(new byte[24]);w.Write(44+data.Length);
-                w.Write(256);w.Write(256);w.Write(data.Length);w.Write(data);
-                w.Write(1);w.Write(10);w.Write(System.Text.Encoding.ASCII.GetBytes("Texture2D\0"));
-                w.Write(6);w.Write(System.Text.Encoding.ASCII.GetBytes("T_Orb\0"));w.Write(32);
-            }
+            var full=BitmapSource.Create(4096,256,96,96,PixelFormats.Bgra32,null,new byte[4096*256*4],4096*4);
+            var wide=new PngBitmapEncoder();wide.Frames.Add(BitmapFrame.Create(full));
+            using(var file=File.Create(Path.Combine(dir,"Wide.png")))wide.Save(file);
             using(var w=new BinaryWriter(File.Create(Path.Combine(dir,"SFX_Hit.wav")))) {
-                w.Write(0x46464952);w.Write(36+44100);w.Write(0x45564157);w.Write(0x20746D66);w.Write(16);
+                const int samples=22050*42;
+                w.Write(0x46464952);w.Write(36+samples*2);w.Write(0x45564157);w.Write(0x20746D66);w.Write(16);
                 w.Write((short)1);w.Write((short)1);w.Write(22050);w.Write(44100);w.Write((short)2);w.Write((short)16);
-                w.Write(0x61746164);w.Write(44100);
-                for(int i=0;i<22050;i++)w.Write((short)(Math.Sin(i*.1)*22000*Math.Exp(-i/4500d)));
+                w.Write(0x61746164);w.Write(samples*2);
+                for(int i=0;i<samples;i++)w.Write((short)(i>samples-22050?Math.Sin(i*.1)*18000:0));
             }
         }
     }
     internal sealed partial class Main {
         bool testsStarted;
-        public async void TestPreview(string dir,string outputDir) {
+        static void LargePreview(string dir) {
+            var token=CancellationToken.None;
+            string stl=Path.Combine(dir,"Large.stl");
+            using(var writer=new BinaryWriter(File.Create(stl))) {
+                writer.Write(new byte[80]);writer.Write(600001);
+                var triangle=new byte[50];BitConverter.GetBytes(1f).CopyTo(triangle,24);BitConverter.GetBytes(1f).CopyTo(triangle,40);
+                for(int i=0;i<600001;i++)writer.Write(triangle);
+            }
+            var mesh=Preview.Read(stl,token).Mesh;
+            if(mesh.Positions.Count!=1800003||mesh.TriangleIndices.Count!=1800003)throw new Exception("Incomplete STL mesh");
+            Console.WriteLine("OK STL with 1,800,003 vertices and 600,001 triangles");
+            string path=Path.Combine(dir,"Large.glb");
+            const int skip=200*1024*1024;
+            string json="{\"asset\":{\"version\":\"2.0\"},\"buffers\":[{\"byteLength\":"+(skip+36)+"}],\"bufferViews\":[{\"buffer\":0,\"byteLength\":36,\"byteOffset\":"+skip+"}],"+
+                "\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"}],\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0}}]}]}";
+            while(json.Length%4!=0)json+=" ";
+            using(var writer=new BinaryWriter(File.Create(path))) {
+                writer.Write(0x46546c67);writer.Write(2);writer.Write(28+json.Length+skip+36);
+                writer.Write(json.Length);writer.Write(0x4e4f534a);writer.Write(System.Text.Encoding.UTF8.GetBytes(json));
+                writer.Write(skip+36);writer.Write(0x004e4942);writer.BaseStream.Seek(skip,SeekOrigin.Current);
+                foreach(float f in new[]{0f,0f,0f,1f,0f,0f,0f,1f,0f})writer.Write(f);
+            }
+            var glb=Preview.Read(path,token).Mesh;
+            if(glb.TriangleIndices.Count!=3||glb.Positions[1].X!=1)throw new Exception("Incomplete GLB mesh");
+            Console.WriteLine("OK GLB with geometry beyond 200 MiB");
+        }
+        public async void TestPreview(string dir,string outputDir,string samples,bool large) {
             if(testsStarted)return;
             testsStarted=true;
             void Check(bool ok,string label) {if(!ok)throw new Exception(label);Console.WriteLine("OK "+label);}
@@ -77,8 +101,10 @@ namespace DiskScan {
             Row Find(string ext)=>table.Items.Cast<Row>().First(r=>r.Name.EndsWith(ext));
             async Task Select(string ext) {
                 table.SelectedItem=Find(ext);await Task.Delay(200);
-                for(int i=0;i<200&&Txt("AssetHint").Text.StartsWith("正在");i++)await Task.Delay(40);
+                for(int i=0;i<3000&&activePreview==null&&(Txt("AssetHint").Text.StartsWith("正在")||Txt("AssetHint").Text.StartsWith("后台"));i++)await Task.Delay(100);
                 Window.UpdateLayout();
+                if(activePreview==null)throw new Exception(ext+" "+string.Join(" ",stage.Children.OfType<TextBlock>().Select(t=>t.Text)));
+                Console.WriteLine(ext+" "+Txt("AssetInfo").Text);
             }
             try{
                 custom=new Volume{Custom=true,Root=dir+"\\",Data=new Index(dir)};
@@ -92,45 +118,99 @@ namespace DiskScan {
                 Studio(false);await Wait();Studio(true);await Wait();
                 Check(page.Total==7&&page.Rows.All(h=>h.E.Asset>0),"filter all asset types");
                 SetMini(true);
-                for(int i=0;i<60&&(Find(".png").Thumbnail==null||Find(".uasset").Thumbnail==null);i++)await Task.Delay(50);
-                Check(Find(".png").Thumbnail!=null&&Find(".uasset").Thumbnail!=null,"visible thumbnail loading");
-                await Select(".png");Check(tools.Children.Count==9,"RGBA channels");
+                for(int i=0;i<100&&Find("Mask.png").Thumbnail==null;i++)await Task.Delay(50);
+                Check(Find("Mask.png").Thumbnail!=null,"visible thumbnail loading");
+                await Select("Wide.png");Check(activePreview.Image.PixelWidth==4096,"native pixels");
+                await Select("Mask.png");Check(tools.Children.Count==9,"RGBA channels");
                 ((Button)tools.Children[5]).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
                 await Task.Delay(250);
                 var mask=(BitmapSource)stage.Children.OfType<Image>().Single().Source;
                 var pixel=new byte[4];mask.CopyPixels(new Int32Rect(2,2,1,1),pixel,4,0);
                 Check(pixel[0]==0&&pixel[3]==255,"alpha extraction");
                 Shot("alpha");
-                await Select(".uasset");Check(stage.Children.OfType<Image>().Any()&&Txt("AssetInfo").Text.Contains("Texture2D"),"Unreal thumbnail table");
-                ((Button)tools.Children[1]).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
-                Check(stage.Children.OfType<TextBox>().Single().Visibility==Visibility.Visible,"Unreal package details");
                 await Select(".prefab");Check(stage.Children.OfType<TextBox>().Single().Text.Contains("  • Helmet"),"Unity hierarchy");
                 Shot("unity");SetMini(false);await Select(".mat");
                 Check(stage.Children.OfType<TextBox>().Single().Text.Contains("_Smoothness"),"material values");
                 family=8;Refresh(false);await Wait();Check(page.Total==2,"Unity category");
                 family=0;Refresh(false);await Wait();
                 if(MediaTools.Available) {
-                    await Select(".wav");Check(sound!=null,"FFmpeg wave decoding");
-                    string probe=Path.Combine(outputDir,"playback.mp4");
-                    if(File.Exists(probe)) {
-                        StopPreview();
-                        var movie=await Task.Run(()=>Preview.Read(probe,CancellationToken.None));
-                        Check(movie.Video&&movie.Image!=null,"video poster");
-                        stage.Children.Clear();Video(movie,probe,CancellationToken.None);player.IsMuted=true;
-                        ((Button)tools.Children[0]).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
-                        for(int i=0;i<100&&player.Position.TotalMilliseconds<100;i++)await Task.Delay(50);
-                        Check(player.NaturalVideoWidth>0&&player.Position.TotalMilliseconds>=100,"video playback");
-                        ((Button)tools.Children[1]).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));Shot("video");
-                    }
+                    await Select(".wav");Check(player!=null&&player.Length==42,"42s WAV probe");
+                    var peaks=await Task.Run(()=>MediaTools.Waveform(activePreview.Media,CancellationToken.None));
+                    Check(peaks.Last()>.4&&peaks.First()==0,"waveform includes final second");
+                    player.ToggleMute();player.Seek(35,true);await Task.Delay(900);
+                    Check(player.Position>35.05,"playback past 30s "+Txt("AssetHint").Text);Shot("audio");
                 }
-                table.SelectedItem=Find(".png");table.SelectedItem=Find(".uasset");await Select(".usf");
-                Check(sound==null&&stage.Children.OfType<TextBox>().Single().Text.Contains("MainPS"),"rapid switch cancels older reads");
+                table.SelectedItem=Find(".png");table.SelectedItem=Find(".obj");await Select(".usf");
+                Check(player==null&&stage.Children.OfType<TextBox>().Single().Text.EndsWith("// EOF"),"rapid switch and full shader source");
                 Window.Width=1004;Window.Height=660;
                 family=2;format=".png";FamilyButtons();Refresh(false);await Wait();
-                Check(page.Total==1,"family and extension");
-                await Select(".png");Shot("compact");
+                Check(page.Total==2,"family and extension");
+                await Select("Mask.png");Shot("compact");
                 Expand(true);Shot("zoom");Expand(false);
                 Studio(false);await Wait();Check(page.Total==8&&!assetView,"restore overview");
+                if(samples!=null) {
+                    custom=new Volume{Custom=true,Root=samples+"\\",Data=new Index(samples)};
+                    new Scanner(custom.Data,CancellationToken.None).Run();
+                    Navigate(custom,0);await Wait();Studio(true);await Wait();
+                    foreach(var ext in table.Items.Cast<Row>().Select(r=>r.Name).Where(n=>n.EndsWith(".webm")||n.EndsWith(".mp4")).ToList()) {
+                        await Select(ext);
+                        for(int i=0;i<100&&player?.Length==0;i++)await Task.Delay(50);
+                        Check(activePreview.Media.Video&&activePreview.Image!=null&&player.Length>0,"video poster");
+                        if(ext.EndsWith(".webm"))Check(activePreview.Media.Audio,"WebM audio track");
+                        var controls=(StackPanel)((Grid)stage.Children[0]).Children[1];
+                        var slider=(Scrubber)controls.Children[0];
+                        var buttons=((DockPanel)controls.Children[1]).Children.OfType<Button>().ToList();
+                        Check(buttons.Count==6&&buttons.All(b=>b.Content is Viewbox),"icon controls");
+                        void Click(int n)=>buttons[n].RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                        player.ToggleMute();Click(0);
+                        for(int i=0;i<200&&player.Frames<5;i++)await Task.Delay(50);
+                        Check(player.Playing&&player.Frames>=5,"playback "+Txt("AssetHint").Text);
+                        Click(0);double at=player.Position;await Task.Delay(170);
+                        Check(!player.Playing&&player.Position==at,"pause");
+                        slider.Start();slider.Change(.5);slider.Commit(.5);await Task.Delay(500);
+                        Check(Math.Abs(player.Position-player.Length*.5)<.01,"seek to 50%");
+                        Shot("compact-"+ext);
+                        Click(3);Check(player.Fullscreen,"enter fullscreen");
+                        player.KeyDown(System.Windows.Input.Key.Escape);Check(!player.Fullscreen,"leave fullscreen");
+                        Window.Width=1380;Window.Height=850;Window.UpdateLayout();
+                        int frames=player.Frames;Click(0);await Task.Delay(800);
+                        Check(player.Frames>frames,"resume after seek");Shot("video-"+ext);
+                    }
+                    Console.WriteLine("Blender "+Plugins.Blender+" UE "+Plugins.Unreal);
+                    if(File.Exists(Path.Combine(samples,"Cube.fbx"))){
+                        await Select("Cube.fbx");Check(activePreview.Mesh?.TriangleIndices.Count>0,"FBX geometry");
+                    }
+                    if(File.Exists(Path.Combine(samples,"Cube.uasset"))&&File.Exists(Path.Combine(samples,"PreviewTest.blend"))) {
+                        table.SelectedItem=Find("Cube.uasset");await Task.Delay(700);
+                        Check(activePreview==null,"engine load in progress before switching");
+                    }
+                    foreach(string asset in new[]{"PreviewTest.blend","Cube.uasset","AICON-Green.uasset","BasicShapeMaterial.uasset"}) {
+                        if(!File.Exists(Path.Combine(samples,asset)))continue;
+                        await Select(asset);var p=activePreview;
+                        if(asset.EndsWith(".blend"))Check(p.Mesh.Positions.Count==1160&&p.Mesh.TriangleIndices.Count==2316*3,"evaluated Blender objects");
+                        else if(asset.StartsWith("Cube"))Check(p.Mesh?.TriangleIndices.Count>0&&p.Info.Contains("StaticMesh"),"Unreal geometry");
+                        else if(asset.StartsWith("AICON"))Check(p.Image?.PixelWidth==64&&p.Info.Contains("Texture2D"),"Unreal pixels");
+                        else {
+                            Check(p.Text?.Length>100&&p.Info.Contains("Material"),"Unreal material properties");
+                            Check(p.Summary?.Contains("Roughness")==true,"Unreal material parameter list");
+                        }
+                        Shot(asset);
+                        if(asset.StartsWith("Cube")) {
+                            tools.Children.OfType<Button>().Single(b=>b.Content.ToString()=="对象属性").RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                            Check(stage.Children.OfType<TextBox>().Single().Text.Contains("StaticMesh"),"Unreal properties toggle");
+                        }
+                    }
+                }
+                StopPreview();
+                bool dialog=false;
+                _=Window.Dispatcher.BeginInvoke(new Action(()=>{
+                    foreach(Window w in Window.OwnedWindows)if(w.Title.Contains("解码插件")) {
+                        dialog=true;w.DialogResult=false;break;
+                    }
+                }),System.Windows.Threading.DispatcherPriority.Loaded);
+                PluginSettings();Check(dialog,"decoder settings dialog");
+                if(large)await Task.Run(()=>LargePreview(dir));
+                Console.WriteLine("PASS");
                 Window.Close();
             }catch(Exception ex){Console.WriteLine(ex.ToString());Environment.Exit(1);}
         }

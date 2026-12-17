@@ -25,7 +25,7 @@ namespace DiskScan {
             Record obj=null;
             using(var source=new StringReader(text)) {
                 string raw;
-                while((raw=source.ReadLine())!=null&&records.Count<3000&&properties.Count<300) {
+                while((raw=source.ReadLine())!=null) {
                     string line=raw.Trim();
                     if(line.StartsWith("--- !u!")) {
                         obj=new Record{Id=Field(line,"&")};records.Add(obj);
@@ -64,14 +64,16 @@ namespace DiskScan {
             sb.AppendLine((ext=="unity"?"Unity 场景":"Unity 预制体")+"    "+objects.Count+" 个对象");
             sb.AppendLine("已读取的序列化对象与组件\n");
             var seen=new HashSet<Record>();
+            var todo=new Stack<Tuple<Record,int>>();
             void Append(Record r,int depth) {
-                if(depth>32||sb.Length>80000||!seen.Add(r))return;
+                if(!seen.Add(r))return;
                 string pad=new string(' ',depth*2);
                 sb.AppendLine(pad+(r.Children.Count>0?"▾ ":"• ")+(string.IsNullOrEmpty(r.Name)?"#"+r.Id:r.Name));
                 if(r.Components.Count>0)sb.AppendLine(pad+"  "+string.Join(" · ",r.Components));
-                foreach(var child in r.Children)Append(child,depth+1);
+                for(int i=r.Children.Count-1;i>=0;i--)todo.Push(Tuple.Create(r.Children[i],depth+1));
             }
-            foreach(var r in roots)Append(r,0);
+            for(int i=roots.Count-1;i>=0;i--)todo.Push(Tuple.Create(roots[i],0));
+            while(todo.Count>0){var pair=todo.Pop();Append(pair.Item1,pair.Item2);}
             if(objects.Count==0)sb.AppendLine(string.Join("\n",records.Select(r=>r.Kind+"  "+r.Name)));
             return sb.ToString();
         }

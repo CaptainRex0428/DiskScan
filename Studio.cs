@@ -20,8 +20,8 @@ namespace DiskScan {
         bool restoreChart;
         Grid stage;
         StackPanel tools;
-        MediaElement player;
-        SoundPlayer sound;
+        Player player;
+        Preview activePreview;
         CancellationTokenSource previewRequest=new CancellationTokenSource();
         readonly SemaphoreSlim decoding=new SemaphoreSlim(2);
         readonly SemaphoreSlim miniSlots=new SemaphoreSlim(2);
@@ -39,8 +39,7 @@ namespace DiskScan {
             CancelMini(line);
             var row=line.Item as Row;
             if(row==null||row.Thumbnail!=null||!mini||!assetView||closing||busy||
-                (row.Hit.E.Asset!=1&&row.Hit.E.Asset!=2&&!row.Name.EndsWith(".blend",StringComparison.OrdinalIgnoreCase))||
-                (row.Hit.E.Asset==2&&row.Hit.E.Bytes>33554432))return;
+                row.Hit.E.Asset!=2)return;
             var request=new CancellationTokenSource();
             miniTasks[line]=request;
             var token=request.Token;
@@ -49,7 +48,7 @@ namespace DiskScan {
                 await miniSlots.WaitAsync(token);
                 try {
                     var source=await Task.Run(()=>{
-                        var image=Preview.Read(row.Hit.Full,token).Image;
+                        var image=Preview.Read(row.Hit.Full,token,true).Image;
                         if(image==null)return null;
                         token.ThrowIfCancellationRequested();
                         double s=Math.Min(1,96.0/Math.Max(image.PixelWidth,image.PixelHeight));
@@ -94,7 +93,7 @@ namespace DiskScan {
             table.SelectionChanged+=(s,e)=>{if(assetView)PreviewSelected();};
             table.LoadingRow+=(s,e)=>{if(mini)Miniature(e.Row);};
             table.UnloadingRow+=(s,e)=>CancelMini(e.Row);
-            Bind("Mini",()=>SetMini(!mini));
+            Bind("Mini",()=>SetMini(!mini));Bind("Plugins",PluginSettings);
             Window.Closed+=(s,e)=>{CancelAllMinis();StopPreview();};
         }
         void FamilyButtons() {
@@ -173,8 +172,8 @@ namespace DiskScan {
         }
         void StopPreview() {
             previewRequest.Cancel();
-            if(sound!=null){sound.Stop();sound.Dispose();sound=null;}
-            if(player!=null){player.Stop();player.Close();player=null;}
+            if(player!=null){player.Dispose();player=null;}
+            activePreview?.Release();activePreview=null;
             stage.Children.Clear();tools.Children.Clear();stage.Background=null;
         }
         void Message(string s) {
@@ -194,7 +193,7 @@ namespace DiskScan {
             Get<DockPanel>("AssetFoot").Visibility=Show(row!=null);Btn("ExpandPreview").IsEnabled=row!=null;
             if(row==null) {
                 Txt("AssetTitle").Text="资产预览";Txt("AssetInfo").Text="选中一项查看内容与文件属性";
-                Message("从左侧列表选择资产\n\n贴图通道  ·  3D 网格  ·  音视频\nUnreal 缩略图  ·  Unity 层级  ·  着色器");
+                Message("从左侧列表选择资产\n\n贴图通道  ·  3D 网格  ·  音视频\nUnreal 解码  ·  Unity 层级  ·  着色器");
                 Hint("↑ ↓ 切换文件     空格展开     Esc 收起");return;
             }
             var h=row.Hit;string path=h.Full;
@@ -203,7 +202,9 @@ namespace DiskScan {
             string ext=Path.GetExtension(row.Name).TrimStart('.').ToUpperInvariant();
             string lead=ext+"    "+Ui.F(h.E.Bytes)+"    ";
             Txt("AssetInfo").Text=lead+row.Date;
-            Hint("正在读取预览…");Message("正在加载…");
+            bool external=h.E.Asset==1||ext=="BLEND";
+            Hint(external?"后台插件解码中，切换文件可取消":"正在读取预览…");
+            Message(external?(ext=="BLEND"?"正在通过 Blender 读取场景网格…":"正在通过 Unreal Engine 载入资产副本…"):"正在加载…");
             previewRequest=new CancellationTokenSource();
             var ct=previewRequest.Token;
             try {
@@ -212,20 +213,20 @@ namespace DiskScan {
                 Preview result;
                 try{result=await Task.Run(()=>Preview.Read(path,ct),ct);}
                 finally{decoding.Release();}
-                if(ct.IsCancellationRequested)return;
-                stage.Children.Clear();
+                if(ct.IsCancellationRequested){result.Release();return;}
+                activePreview=result;stage.Children.Clear();
                 Txt("AssetInfo").Text=lead+result.Info;Txt("AssetInfo").ToolTip=Txt("AssetInfo").Text;
                 Hint(result.Hint);
-                if(result.Video)Video(result,path,ct);
+                if(result.Media!=null)player=new Player(stage,Window,result,Hint);
                 else if(result.Image!=null)Picture(result,ct);
-                else if(result.Mesh!=null)Model(result.Mesh);
-                else if(result.Wave!=null)Sound(result.Wave);
+                else if(result.Mesh!=null){Model(result.Mesh);if(!string.IsNullOrEmpty(result.Text))ObjectProperties(result.Text);}
+
                 else ReadOnlyText(result);
             }catch(OperationCanceledException){}
             catch(Exception ex) {
                 if(ct.IsCancellationRequested)return;
                 Message(ex is IOException||ex is InvalidDataException?ex.Message:"此文件无法预览，可能已损坏、加密或使用了暂不支持的编码。");
-                Hint("可使用下方「定位」查看原文件。");
+                Hint("可在「解码插件」中检查程序路径，或使用「定位」查看原文件。");
             }
         }
         void ReadOnlyText(Preview p) {
@@ -235,7 +236,7 @@ namespace DiskScan {
                 HorizontalScrollBarVisibility=ScrollBarVisibility.Auto,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
             stage.Children.Add(box);
             void Put(string s){box.Text=s;box.ScrollToHome();}
-            if(p.Summary!=null){Tool("结构与属性",()=>Put(p.Summary));Tool("源文件",()=>Put(p.Text));}
+            if(p.Summary!=null){Tool("结构与属性",()=>Put(p.Summary));Tool(p.Info.Contains("·  UE ")?"序列化属性":"源文件",()=>Put(p.Text));}
             Tool("换行",()=>box.TextWrapping=box.TextWrapping==TextWrapping.Wrap?TextWrapping.NoWrap:TextWrapping.Wrap);
             Tool("A−",()=>box.FontSize=Math.Max(10,box.FontSize-1));Tool("A+",()=>box.FontSize=Math.Min(28,box.FontSize+1));
         }
@@ -264,18 +265,11 @@ namespace DiskScan {
                 var now=e.GetPosition(stage);pan.X+=now.X-previous.X;pan.Y+=now.Y-previous.Y;previous=now;
             };
             void Zoom(double factor) {
-                zoom.ScaleX=zoom.ScaleY=Math.Min(24,Math.Max(.2,factor));
+                if(factor<=0||double.IsInfinity(factor))return;
+                zoom.ScaleX=zoom.ScaleY=factor;
                 if(factor==1)pan.X=pan.Y=0;
             }
             img.MouseWheel+=(s,e)=>{Zoom(zoom.ScaleX*(e.Delta>0?1.21:.82645));e.Handled=true;};
-            if(!string.IsNullOrEmpty(p.Text)) {
-                var box=new TextBox{Text=p.Text,Background=Ui.Brush("#192234"),Foreground=Ui.Brush("#D5E6F9"),IsReadOnly=true,
-                    TextWrapping=TextWrapping.Wrap,FontFamily=new FontFamily("Consolas, Microsoft YaHei UI"),BorderThickness=new Thickness(0),
-                    Padding=new Thickness(12),VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Visibility=Visibility.Collapsed};
-                stage.Children.Add(box);
-                Tool("缩略图",()=>box.Visibility=Visibility.Collapsed);
-                Tool("包信息",()=>box.Visibility=Visibility.Visible);
-            }
             if(string.IsNullOrEmpty(p.Hint))Hint("滚轮缩放  ·  拖动平移  ·  A 查看透明度");
             int request=0;
             var all=new System.Collections.Generic.List<Button>();
@@ -287,13 +281,25 @@ namespace DiskScan {
                     if(!ct.IsCancellationRequested&&id==request)img.Source=next;
                 }catch(OperationCanceledException){}catch(Exception){if(!ct.IsCancellationRequested)Hint("此图像无法拆分通道。");}
             }
-            if((table.SelectedItem as Row)?.Hit.E.Asset==2) {
+            if(p.Image!=null) {
                 string[] names={"原图","RGB","R","G","B","A"};int[] indices={-1,4,2,1,0,3};
                 for(int i=0;i<names.Length;i++) {
                     int j=i;var b=Tool(names[i],()=>Channel(indices[j],j));all.Add(b);Ui.Active(b,i==0);
                 }
             }
             Tool("−",()=>Zoom(zoom.ScaleX/1.35));Tool("适应",()=>Zoom(1));Tool("+",()=>Zoom(zoom.ScaleX*1.35));
+            if(!string.IsNullOrEmpty(p.Text))ObjectProperties(p.Text);
+        }
+        void ObjectProperties(string contents) {
+            var box=new TextBox{Text=contents,Background=Ui.Brush("#192234"),Foreground=Ui.Brush("#D5E6F9"),IsReadOnly=true,
+                TextWrapping=TextWrapping.NoWrap,FontFamily=new FontFamily("Consolas, Microsoft YaHei UI"),BorderThickness=new Thickness(0),
+                Padding=new Thickness(12),VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Auto,Visibility=Visibility.Collapsed};
+            stage.Children.Add(box);
+            Button toggle=null;
+            toggle=Tool("对象属性",()=>{
+                bool show=box.Visibility!=Visibility.Visible;
+                box.Visibility=Show(show);toggle.Content=show?"返回预览":"对象属性";
+            });
         }
         void Model(MeshGeometry3D geometry) {
             var b=geometry.Bounds;
@@ -326,60 +332,15 @@ namespace DiskScan {
                 if(!grip.IsMouseCaptured)return;
                 var now=e.GetPosition(grip);yaw.Angle+=(now.X-last.X)*.55;pitch.Angle+=(now.Y-last.Y)*.55;last=now;
             };
-            grip.MouseWheel+=(s,e)=>{scale=Math.Min(5,Math.Max(.12,scale*(e.Delta>0?.85:1.18)));Fit();};
+            grip.MouseWheel+=(s,e)=>{
+                double next=scale*(e.Delta>0?.85:1.18);
+                if(next>0&&!double.IsInfinity(3*next)){scale=next;Fit();}
+            };
             void Face(int a,int p){yaw.Angle=a;pitch.Angle=p;scale=1;Fit();}
             Tool("正视",()=>Face(0,0));Tool("侧视",()=>Face(90,0));Tool("顶视",()=>Face(0,90));
             Tool("重置",()=>Face(-28,17));
             bool neutral=false;Tool("切换材质",()=>{neutral=!neutral;diffuse.Brush=Ui.Brush(neutral?"#E7E0D8":"#90C5F4");});
         }
 
-        void Sound(byte[] wave) {
-            int samples=(wave.Length-44)/2;if(samples<1)throw new InvalidDataException("音频没有可播放数据。");
-            int count=Math.Min(272,samples);
-            var lines=new StreamGeometry();
-            using(var c=lines.Open()){
-                for(int i=0;i<count;i++) {
-                    int peak=0;
-                    for(int j=i*samples/count;j<(i+1)*samples/count;j++)peak=Math.Max(peak,Math.Abs((int)BitConverter.ToInt16(wave,44+2*j)));
-                    double a=Math.Max(.65,peak/348d);
-                    c.BeginFigure(new Point(i*2,100-a),false,false);c.LineTo(new Point(i*2,100+a),true,false);
-                }
-            }
-            lines.Freeze();
-            var box=new Viewbox{Margin=new Thickness(18)};
-            var plot=new Canvas{Width=count*2,Height=200};
-            plot.Children.Add(new System.Windows.Shapes.Path{Data=lines,Stroke=Ui.Brush("#69DBC6"),StrokeThickness=1.4});
-            box.Child=plot;stage.Children.Add(box);
-            sound=new SoundPlayer(new MemoryStream(wave));
-            Tool("▶  试听",()=>{try{sound?.Play();}catch(Exception){Hint("无法使用当前音频输出设备。");}});
-            Tool("■  停止",()=>sound?.Stop());
-        }
-        void Video(Preview p,string path,CancellationToken ct) {
-            Image poster=new Image{Source=p.Image,Stretch=Stretch.Uniform};
-            var media=new MediaElement{LoadedBehavior=MediaState.Manual,UnloadedBehavior=MediaState.Close,Stretch=Stretch.Uniform,Volume=.45};
-            player=media;stage.Children.Add(media);stage.Children.Add(poster);
-            if(p.Image==null)Hint("按播放键载入媒体");
-            bool started=false;
-            void ResetVideo(){media.Stop();poster.Visibility=Visibility.Visible;started=false;}
-            media.MediaEnded+=(s,e)=>{if(!ct.IsCancellationRequested)ResetVideo();};
-            media.MediaFailed+=(s,e)=>{
-                if(ct.IsCancellationRequested)return;
-                poster.Visibility=Visibility.Visible;Hint("系统无法播放此编码，可定位到源文件。");
-            };
-            media.MediaOpened+=(s,e)=>{
-                if(ct.IsCancellationRequested)return;
-                Hint((media.NaturalVideoWidth>0?media.NaturalVideoWidth+" × "+media.NaturalVideoHeight+"  ·  ":"")+
-                    (media.NaturalDuration.HasTimeSpan?media.NaturalDuration.TimeSpan.ToString(@"hh\:mm\:ss"):"媒体预览"));
-            };
-            Tool("▶  播放",()=>{
-                try{
-                    if(!started)media.Source=new Uri(path,UriKind.Absolute);
-                    started=true;poster.Visibility=Visibility.Collapsed;media.Play();
-                }catch{Hint("无法播放此文件。");}
-            });
-            Tool("暂停",()=>{if(started)media.Pause();});
-            Tool("停止",()=>{if(started)ResetVideo();});
-            Tool("静音切换",()=>media.IsMuted=!media.IsMuted);
-        }
     }
 }

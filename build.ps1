@@ -6,13 +6,13 @@ $sdk = (dotnet --list-sdks | Select-Object -Last 1)
 if ($sdk -notmatch '^(\S+) \[(.+)\]') {throw 'Install a .NET SDK (8 or later)'}
 $compiler = Join-Path $Matches[2] "$($Matches[1])\Roslyn\bincore\csc.dll"
 $refs = @('mscorlib','System','System.Core','System.Xaml','System.Xml','System.Drawing','System.Windows.Forms','PresentationCore','PresentationFramework','WindowsBase','System.IO.Compression','System.Runtime.Serialization') | ForEach-Object { "/reference:$framework\$_.dll" }
-$opts = @('/noconfig','/nostdlib','/langversion:latest','/nologo','/platform:x64','/optimize+','/unsafe','/deterministic','/codepage:65001')
+$opts = @('/noconfig','/nostdlib','/langversion:latest','/nologo','/platform:x64','/optimize+','/unsafe','/resource:Plugins\Unreal.py,Unreal.py','/resource:Plugins\Blender.py,Blender.py','/deterministic','/codepage:65001')
 if ($Check) {
   dotnet $compiler @opts @refs '/target:exe' '/out:Check.exe' 'Index.cs' 'Check.cs'
 } else {
-  $sources = @('Index.cs','Query.cs','Main.cs','Charts.cs','Recycle.cs','Removal.cs','AssetReader.cs','UnitySummary.cs','ModelReader.cs','Studio.cs')
+  $sources = @('Index.cs','Query.cs','Main.cs','Charts.cs','Recycle.cs','Removal.cs','AssetReader.cs','UnitySummary.cs','ModelReader.cs','Studio.cs','Plugins.cs','Media.cs','Player.cs')
   if ($Test) {
-    dotnet $compiler @opts @refs '/target:exe' '/main:DiskScan.AssetTests' '/out:AssetTests.exe' '/resource:Main.xaml,Main.xaml' @sources 'AssetTests.cs'
+    dotnet $compiler @opts @refs '/target:exe' '/define:TEST' '/main:DiskScan.AssetTests' '/out:AssetTests.exe' '/resource:Main.xaml,Main.xaml' @sources 'AssetTests.cs'
   } else {
     dotnet $compiler @opts @refs '/target:winexe' '/win32manifest:app.manifest' '/win32icon:DiskScan.ico' '/out:DiskScan.exe' '/resource:Main.xaml,Main.xaml' @sources
   }
