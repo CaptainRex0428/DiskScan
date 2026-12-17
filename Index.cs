@@ -8,6 +8,29 @@ using System.Threading;
 using System.Security.Principal;
 
 namespace DiskScan {
+    // Extra classification is reconstructed when loading a v1.1 snapshot.
+    internal static class Assets {
+        public static readonly string[] Labels={"全部资产","Unreal","贴图","模型","音频","视频","着色器","脚本与配置"};
+        public static readonly string[][] Extensions={
+            new string[0],
+            "uasset umap".Split(' '),
+            "png jpg jpeg webp bmp tga dds exr hdr psd tif tiff gif ico".Split(' '),
+            "fbx obj glb gltf stl blend".Split(' '),
+            "wav mp3 ogg flac aac m4a opus aif aiff wma".Split(' '),
+            "mp4 mov m4v avi webm mkv wmv".Split(' '),
+            "usf ush hlsl hlsli glsl frag vert geom comp cginc shader shadergraph wgsl compute gdshader".Split(' '),
+            "uproject uplugin ini json yaml yml cs cpp h hpp lua py gd godot tscn tres prefab mat unity anim meta usda xml".Split(' ')
+        };
+        static readonly Dictionary<string,byte> Groups=new Dictionary<string,byte>(StringComparer.OrdinalIgnoreCase);
+        static Assets(){
+            for(byte i=1;i<Extensions.Length;i++)foreach(var ext in Extensions[i])Groups[ext]=i;
+        }
+        public static byte Group(string name) {
+            int p=name.LastIndexOf('.');
+            return p>0 && name.Length-p<=12 && Groups.TryGetValue(name.Substring(p+1),out byte group)?group:(byte)0;
+        }
+    }
+
     internal static class Kinds {
         public static readonly string[] Names={"视频","图片","音频","文档","压缩包","应用与系统","设计与模型","代码","其他"};
         static readonly Dictionary<string,byte> Map=new Dictionary<string,byte>(StringComparer.OrdinalIgnoreCase);
@@ -34,7 +57,7 @@ namespace DiskScan {
         public long Bytes,Disk;
         public int Parent,End; // the subtree occupies [id, End); zero denotes a file
         public uint Modified;
-        public byte Kind;
+        public byte Kind,Asset;
         public byte Flags; // bit 0: another hard link, bit 1: estimate, bit 2: inaccessible
         public bool Folder => End!=0;
         public long Size(bool disk)=>disk ? Disk : Bytes;
@@ -137,7 +160,7 @@ namespace DiskScan {
             e.Disk=Math.Max(0,allocation);
             if(id!=0 && !ids.Add(id)) {e.Flags|=1; e.Disk=0;v.Repeats++;}
             if(estimate) {e.Flags|=2;v.Estimates++;}
-            e.Kind=Kinds.Get(name);
+            e.Kind=Kinds.Get(name);e.Asset=Assets.Group(name);
             v.Append(e);
             v.FileStat(ref e);
             ref Entry parent=ref v.Item(dir);
@@ -260,6 +283,7 @@ namespace DiskScan {
                     }else{
                         if(e.Parent<0||e.Name==""||e.Name=="."||e.Name==".."||e.Name.IndexOf('\\')>=0||e.Name.IndexOf('/')>=0||e.Name.IndexOf(':')>=0||e.Name.IndexOf('\0')>=0)return null;
                         if(e.Folder && (e.End<=i || e.End>v.Item(e.Parent).End))return null;
+                        if(!e.Folder)e.Asset=Assets.Group(e.Name);
                         v.Append(e);
                         if(e.Folder)v.Folders++;else v.FileStat(ref e);
                     }

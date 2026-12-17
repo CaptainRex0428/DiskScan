@@ -79,13 +79,15 @@ namespace DiskScan {
         public bool AllLevels,Disk,Desc;
         public Sort Sort;
         public int Kind=-1;
+        public int Asset=-1;
+        public string Extension="";
         public long Min;
         public string Text="";
         public Hit? Anchor;
         public bool Back;
         public const int Limit=500;
         Pattern[] names,paths;
-        public bool Recurse=>AllLevels||Text.Trim().Length>0||Kind>=0||Min>0;
+        public bool Recurse=>Asset>=0||AllLevels||Text.Trim().Length>0||Kind>=0||Min>0;
         public bool Filtered=>Mode!=Mode.Both||Text.Trim().Length>0||Kind>=0||Min>0;
         sealed class Pattern {
             readonly string term,upper,lower;
@@ -144,6 +146,8 @@ namespace DiskScan {
             paths=words.Where(w=>w.Contains("\\")).Select(w=>new Pattern(w)).ToArray();
         }
         bool Accept(Index v,int i,ref Entry e) {
+            if(Asset>=0 && (e.Folder || e.Asset==0 || (Asset!=0 && Asset!=e.Asset) ||
+                (Extension.Length>0 && !e.Name.EndsWith(Extension,StringComparison.OrdinalIgnoreCase))))return false;
             if((Mode==Mode.Folders&&!e.Folder)||(Mode==Mode.Files&&e.Folder))return false;
             if(Kind>=0 && (e.Folder||Kind!=e.Kind))return false;
             if(e.Size(Disk)<Min)return false;
