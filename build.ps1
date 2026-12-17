@@ -18,6 +18,3 @@ if ($Check) {
   }
 }
 if ($LASTEXITCODE -ne 0) {throw 'Compilation failed'}
-
-
-
