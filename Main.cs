@@ -17,9 +17,9 @@ using System.Windows.Markup;
 using System.Windows.Threading;
 using System.Windows.Interop;
 [assembly:AssemblyTitle("DiskScan")]
-[assembly:AssemblyDescription("本地文件搜索与磁盘空间分析")]
+[assembly:AssemblyDescription("本地文件搜索、磁盘空间分析与游戏资产预览")]
 [assembly:AssemblyProduct("DiskScan")]
-[assembly:AssemblyVersion("1.1.0.0")]
+[assembly:AssemblyVersion("1.2.0.0")]
 
 namespace DiskScan {
     internal class Program {
@@ -88,6 +88,7 @@ namespace DiskScan {
             input=Get<TextBox>("Input");table=Get<DataGrid>("List");
             height=Get<RowDefinition>("ChartRow").Height;
             chart=new Charts(Window,Open,ChooseType);
+            InitStudio();
             Bind("Both",()=>Choose(Mode.Both));Bind("Files",()=>Choose(Mode.Files));Bind("Folders",()=>Choose(Mode.Folders));
             Bind("Logical",()=>Metric(false));Bind("Allocated",()=>Metric(true));
             Bind("Reset",()=>{Reset();Refresh(false);});
@@ -120,6 +121,7 @@ namespace DiskScan {
                 if(Parent<DataGridRow>(e.OriginalSource as DependencyObject)?.Item is Row row) {
                     e.Handled=true;table.SelectedItem=row;
                     var menu=new ContextMenu();
+                    if(!assetView&&row.Hit.E.Asset>0)AddMenu(menu,"预览游戏资产    空格",()=>InspectRow(row));
                     if(row.Hit.E.Folder)AddMenu(menu,"进入文件夹",()=>Open(row.Hit));
                     AddMenu(menu,"在资源管理器中定位",()=>Reveal(row.Hit));
                     AddMenu(menu,"复制完整路径    Ctrl+C",()=>Copy(row.Hit.Full));
@@ -159,6 +161,10 @@ namespace DiskScan {
             if(removing){e.Handled=true;return;}
             bool ctrl=(Keyboard.Modifiers&ModifierKeys.Control)!=0;
             if(e.Key==Key.F&&ctrl){input.Focus();input.SelectAll();}
+            else if(e.Key==Key.Escape && expanded){Expand(false);}
+            else if(e.Key==Key.Space && table.IsKeyboardFocusWithin && !e.IsRepeat && table.SelectedItem is Row inspect) {
+                if(assetView)Expand(!expanded);else if(inspect.Hit.E.Asset>0)InspectRow(inspect);
+            }
             else if(e.Key==Key.F5&&!busy)Scan();
             else if(e.Key==Key.Escape){if(input.Text.Length>0)input.Clear();else {Reset();Refresh(false);}}
             else if(e.Key==Key.System&&(e.SystemKey==Key.Up||e.SystemKey==Key.Left))Up();
@@ -304,6 +310,7 @@ namespace DiskScan {
             note="";Reset();Sidebar();Refresh(true);
         }
         void Open(Hit h) {
+            if(assetView&&!h.E.Folder){Expand(!expanded);return;}
             if(!h.E.Folder){Reveal(h);return;}
             var v=volumes.FirstOrDefault(x=>x.Active==h.V)??(custom?.Active==h.V?custom:null);
             if(v==null){Refresh(true);return;}
@@ -318,7 +325,7 @@ namespace DiskScan {
             if(level!=0 && inVolume!=selected?.Active){level=0;inVolume=null;}
             return Volumes().Where(v=>v.Active!=null).Select(v=>new Scope(v.Active,level)).ToArray();
         }
-        Search MakeSearch(Scope[] parts)=>new Search{Parts=parts,Mode=mode,AllLevels=all,Disk=disk,Desc=desc,Sort=sort,Kind=type,Min=limits[threshold],Text=input.Text};
+        Search MakeSearch(Scope[] parts)=>new Search{Parts=parts,Mode=assetView?Mode.Files:mode,AllLevels=assetView||all,Disk=disk,Desc=desc,Sort=sort,Kind=assetView?-1:type,Min=assetView?0:limits[threshold],Text=input.Text,Asset=assetView?family:-1,Extension=assetView?format:""};
         void Turn(bool back) {
             if(page==null||page.Rows.Count==0||refreshing)return;
             Refresh(false,back?page.Rows.First():page.Rows.Last(),back);
@@ -347,23 +354,24 @@ namespace DiskScan {
                     stats=s;
                     Txt("Counts").Text=parts.Length==0?"":s.Files.ToString("N0")+" 个文件   ·   "+s.Folders.ToString("N0")+" 个文件夹   ·   "+Ui.F(s.Total);
                     Txt("Counts").ToolTip=path??"统计当前范围下的全部文件与文件夹";
-                    chart.UpdateRing(s);
+                    if(!assetView)chart.UpdateRing(s);
                 }
                 var result=await Task.Run(()=>q.Run(ct),ct);
                 if(ct.IsCancellationRequested)return;
                 page=result;offset=nextOffset;
                 var distribution=q.Filtered?page.Map:s;
-                bool topTen=chart.UpdateMap(distribution,selected==null);
+                bool topTen=!assetView&&chart.UpdateMap(distribution,selected==null);
                 Txt("Distribution").Text=q.Filtered?"匹配项合计":"空间分布";
                 Txt("Total").Text=parts.Length==0?"":Ui.F(distribution.Total);
                 Txt("MapTip").Text=parts.Length==0||distribution.Total==0?"":topTen?"仅绘制前 10 项":q.Filtered&&q.Mode!=Mode.Files&&q.Recurse?"已合并子项":"点击色块查看";
                 Txt("MapTip").ToolTip="面积按大小分配，命中文件夹后，其内部项目不再重复计入。";
                 Txt("MapEmpty").Text=parts.Length==0?busy?"正在准备索引…":"点击右上角扫描，或选择文件夹":distribution.Total==0?"没有可显示的占用":"";
-                table.ItemsSource=page.Rows.Select(h=>new Row(h,s.Total)).ToArray();
+                table.ItemsSource=page.Rows.Select(h=>new Row(h,s.Total,assetView)).ToArray();
                 if(page.Rows.Count>0)table.ScrollIntoView(table.Items[0]);
+                if(assetView)ResultsReady();
                 Get<StackPanel>("Empty").Visibility=Show(page.Rows.Count==0);
                 Txt("EmptyTitle").Text=parts.Length==0?busy?"正在准备数据":"尚未建立索引":page.Total==0?"没有匹配的项目":"当前页无结果";
-                Txt("EmptyHint").Text=parts.Length==0?busy?"正在读取本地文件信息":"选择左侧范围并点击扫描":level!=0&&(inVolume.Item(level).Flags&4)!=0?"此目录无法完整读取":"可切换到混合模式、包含子目录或放宽筛选条件";
+                Txt("EmptyHint").Text=parts.Length==0?busy?"正在读取本地文件信息":"选择左侧范围并点击扫描":assetView?"切换类型或清空关键词":level!=0&&(inVolume.Item(level).Flags&4)!=0?"此目录无法完整读取":"可切换到混合模式、包含子目录或放宽筛选条件";
                 Txt("Found").Text=(page.Total>Search.Limit?(offset+1).ToString("N0")+"–"+(offset+page.Rows.Count).ToString("N0")+"  /  ":"共 ")+page.Total.ToString("N0")+" 项";
             } catch(OperationCanceledException){}catch(Exception ex){note="查询失败 · "+ex.Message;}
             finally{if(!ct.IsCancellationRequested){refreshing=false;Buttons();Status();}}
@@ -467,7 +475,8 @@ namespace DiskScan {
         }
         void Details() {
             var info=new StringBuilder();
-            info.AppendLine("DiskScan   ·   本地索引  1.1\n");
+            info.AppendLine("DiskScan   ·   本地索引  1.2\n");
+            info.AppendLine("切换「资产预览」或选中文件按空格。上下键切换，空格放大。");
             foreach(var v in Volumes()) {
                 var idx=v.Active;
                 info.AppendLine(v.Root+"     "+(idx==null?"尚未扫描":!idx.Done?"扫描中":idx.Stamp.ToString("yyyy-MM-dd HH:mm:ss")));

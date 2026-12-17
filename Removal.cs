@@ -124,6 +124,7 @@ namespace DiskScan {
                 var t=new Target(row.Hit);
                 if(Confirmation(t).ShowDialog()!=true || row!=table.SelectedItem || !CanDelete(row))return;
                 removing=true;
+                if(assetView)StopPreview();
                 var content=(FrameworkElement)Window.Content;
                 content.IsEnabled=false;
                 Status();
@@ -157,7 +158,7 @@ namespace DiskScan {
                     removing=false;
                     ((FrameworkElement)Window.Content).IsEnabled=true;
                     if(confirmed){table.UnselectAll();Refresh(true);}
-                    else {DeleteButton();Status();}
+                    else {DeleteButton();Status();if(assetView)PreviewSelected();}
                 }
             }
         }

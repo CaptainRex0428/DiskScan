@@ -50,7 +50,9 @@ namespace DiskScan {
         public string Tip=>Hit.Full+"\n占用空间  "+Hit.E.Disk.ToString("N0")+" 字节     文件大小  "+Hit.E.Bytes.ToString("N0")+" 字节"+
            ((Hit.E.Flags&1)!=0?"\n这是硬链接，实际占用已计入另一条路径。":(Hit.E.Flags&4)!=0?"\n没有权限或枚举中断，统计可能不完整。":(Hit.E.Flags&2)!=0?"\n此文件的磁盘占用为估算值。":"")+
            (Hit.E.Folder?"\n双击进入文件夹":"\n双击在资源管理器中定位");
-        public Row(Hit h,long total) {Hit=h; Fraction=total<=0?0:Math.Min(1,(double)h.Size/total);}
+        public Visibility SubVisible {get;}
+        public string Subline=>SubVisible==Visibility.Visible?System.IO.Path.GetExtension(Name).TrimStart('.').ToUpperInvariant()+"   ·   "+Location:"";
+        public Row(Hit h,long total,bool asset=false) {Hit=h; SubVisible=asset?Visibility.Visible:Visibility.Collapsed; Fraction=total<=0?0:Math.Min(1,(double)h.Size/total);}
     }
 
     internal sealed class Charts {
