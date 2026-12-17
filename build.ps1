@@ -1,0 +1,16 @@
+param([switch]$Check)
+$ErrorActionPreference = 'Stop'
+Set-Location -LiteralPath $PSScriptRoot
+$framework = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Reference Assemblies\Microsoft\Framework\.NETFramework\v4.8'
+$sdk = (dotnet --list-sdks | Select-Object -Last 1)
+if ($sdk -notmatch '^(\S+) \[(.+)\]') {throw 'Install a .NET SDK (8 or later)'}
+$compiler = Join-Path $Matches[2] "$($Matches[1])\Roslyn\bincore\csc.dll"
+$refs = @('mscorlib','System','System.Core','System.Xaml','System.Xml','System.Drawing','System.Windows.Forms','PresentationCore','PresentationFramework','WindowsBase','System.IO.Compression') | ForEach-Object { "/reference:$framework\$_.dll" }
+$opts = @('/noconfig','/nostdlib','/langversion:latest','/nologo','/platform:x64','/optimize+','/unsafe','/deterministic','/codepage:65001')
+if ($Check) {
+  dotnet $compiler @opts @refs '/target:exe' '/out:Check.exe' 'Index.cs' 'Check.cs'
+} else {
+  dotnet $compiler @opts @refs '/target:winexe' '/win32manifest:app.manifest' '/win32icon:DiskScan.ico' '/out:DiskScan.exe' '/resource:Main.xaml,Main.xaml' 'Index.cs' 'Query.cs' 'Main.cs' 'Charts.cs' 'Recycle.cs' 'Removal.cs'
+}
+if ($LASTEXITCODE -ne 0) {throw 'Compilation failed'}
+

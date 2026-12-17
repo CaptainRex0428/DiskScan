@@ -1,0 +1,14 @@
+*.exe
+*.pdb
+*.user
+*.suo
+*.pji
+*.tmp
+*.log
+*.zip
+*.bundle
+.vs/
+.vscode/
+bin/
+obj/
+test-results/

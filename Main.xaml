@@ -1,0 +1,308 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="DiskScan  ·  磁盘空间分析与搜索" Width="1320" Height="866" MinWidth="1000" MinHeight="650"
+ WindowStartupLocation="CenterScreen" Background="White" FontFamily="Segoe UI, Microsoft YaHei UI" FontSize="13" Foreground="#18243C" UseLayoutRounding="True" TextOptions.TextFormattingMode="Display">
+ <Window.Resources>
+  <SolidColorBrush x:Key="muted" Color="#64748B"/>
+  <SolidColorBrush x:Key="ink" Color="#16223A"/>
+  <SolidColorBrush x:Key="blue" Color="#235DE1"/>
+  <SolidColorBrush x:Key="line" Color="#E4E9F1"/>
+  <Style x:Key="glyph" TargetType="TextBlock">
+   <Setter Property="FontFamily" Value="Segoe MDL2 Assets"/>
+   <Setter Property="FontSize" Value="15"/>
+   <Setter Property="VerticalAlignment" Value="Center"/>
+  </Style>
+  <Style TargetType="Button">
+   <Setter Property="Background" Value="Transparent"/>
+   <Setter Property="Foreground" Value="#354359"/>
+   <Setter Property="BorderBrush" Value="Transparent"/>
+   <Setter Property="BorderThickness" Value="1"/>
+   <Setter Property="Padding" Value="10,6"/>
+   <Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="HorizontalContentAlignment" Value="Center"/>
+   <Setter Property="VerticalContentAlignment" Value="Center"/>
+   <Setter Property="Template">
+    <Setter.Value>
+     <ControlTemplate TargetType="Button">
+      <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="7">
+       <Grid>
+        <Border x:Name="shade" Background="Transparent" CornerRadius="6"/>
+        <ContentPresenter Margin="{TemplateBinding Padding}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" RecognizesAccessKey="False"/>
+       </Grid>
+      </Border>
+      <ControlTemplate.Triggers>
+       <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="shade" Property="Background" Value="#110B388B"/></Trigger>
+       <Trigger Property="IsPressed" Value="True"><Setter TargetName="shade" Property="Background" Value="#24072A6C"/></Trigger>
+       <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.43"/></Trigger>
+      </ControlTemplate.Triggers>
+     </ControlTemplate>
+    </Setter.Value>
+   </Setter>
+  </Style>
+  <Style x:Key="outline" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+    <Setter Property="BorderBrush" Value="#D9E1EC"/><Setter Property="Background" Value="White"/>
+  </Style>
+  <Style x:Key="seg" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+    <Setter Property="Padding" Value="13,4"/><Setter Property="MinWidth" Value="55"/>
+  </Style>
+  <Style TargetType="ToolTip">
+   <Setter Property="Foreground" Value="White"/><Setter Property="Background" Value="#1F304A"/>
+   <Setter Property="BorderThickness" Value="0"/><Setter Property="Padding" Value="10,7"/>
+   <Setter Property="MaxWidth" Value="740"/>
+  </Style>
+  <Style x:Key="col" TargetType="DataGridColumnHeader">
+    <Setter Property="Foreground" Value="#64748B"/><Setter Property="Background" Value="#F5F7FB"/>
+    <Setter Property="BorderThickness" Value="0"/><Setter Property="Padding" Value="12,0"/>
+    <Setter Property="FontSize" Value="12"/><Setter Property="FontWeight" Value="Normal"/>
+    <Setter Property="HorizontalContentAlignment" Value="Left"/>
+    <Setter Property="Template"><Setter.Value>
+     <ControlTemplate TargetType="DataGridColumnHeader">
+      <Border Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
+       <ContentPresenter VerticalAlignment="Center" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"/>
+      </Border>
+      <ControlTemplate.Triggers><Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#EBEFF6"/></Trigger></ControlTemplate.Triggers>
+     </ControlTemplate>
+    </Setter.Value></Setter>
+  </Style>
+  <Style x:Key="cellText" TargetType="TextBlock">
+   <Setter Property="VerticalAlignment" Value="Center"/>
+   <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+   <Setter Property="Margin" Value="12,0"/>
+  </Style>
+ </Window.Resources>
+ <Grid Background="White">
+  <Grid.ColumnDefinitions><ColumnDefinition Width="212"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+  <Border Background="#F5F7FB" BorderBrush="{StaticResource line}" BorderThickness="0,0,1,0">
+   <DockPanel Margin="14,0">
+    <StackPanel DockPanel.Dock="Top" Margin="8,23,0,22" Orientation="Horizontal">
+     <Viewbox Width="37" Height="37">
+      <Canvas Width="40" Height="40">
+       <Rectangle Width="40" Height="40" RadiusX="11" RadiusY="11" Fill="#235DE1"/>
+       <Path Fill="#FFFFFF" Data="M8,12 Q8,9 11,9 L18,9 18,31 11,31 Q8,31 8,28 Z"/>
+       <Path Fill="#B2D3FF" Data="M21,9 L29,9 Q32,9 32,12 L32,17 21,17 Z"/>
+       <Path Fill="White" Data="M21,20 L32,20 32,28 Q32,31 29,31 L21,31 Z"/>
+      </Canvas>
+     </Viewbox>
+     <TextBlock Text="DiskScan" FontSize="23" Foreground="#18243C" FontWeight="Bold" Margin="10,0,0,1" VerticalAlignment="Center"/>
+    </StackPanel>
+    <StackPanel DockPanel.Dock="Bottom" Margin="0,10,0,14">
+     <Border BorderBrush="#DAE2EE" BorderThickness="0,1,0,0" Margin="5,0,5,10"/>
+     <Button Name="Bin" HorizontalContentAlignment="Left" Padding="9,7" ToolTip="在资源管理器中查看并还原删除的项目">
+      <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource glyph}" Text="&#xE74D;"/><TextBlock Text="打开回收站" Margin="10,0,0,0"/></StackPanel>
+     </Button>
+     <Button Name="Info" HorizontalContentAlignment="Left" Padding="9,7">
+      <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource glyph}" Text="&#xE946;"/><TextBlock Text="扫描详情与说明" Margin="10,0,0,0"/></StackPanel>
+     </Button>
+    </StackPanel>
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+     <StackPanel>
+      <TextBlock Text="扫描范围" Foreground="{StaticResource muted}" FontSize="12" Margin="10,8,0,9"/>
+      <StackPanel Name="Drives"/>
+      <Button Name="Pick" Margin="0,13,0,0" Style="{StaticResource outline}" Height="38" ToolTip="选择任意本地文件夹单独扫描">
+       <StackPanel Orientation="Horizontal"><Path Stroke="#415775" StrokeThickness="1.4" StrokeLineJoin="Round" VerticalAlignment="Center" Data="M1,2 L7,2 9,4 16,4 16,14 1,14 Z M1,6 L16,6"/><TextBlock Text="选择文件夹" Margin="8,0,0,0"/></StackPanel>
+      </Button>
+     </StackPanel>
+    </ScrollViewer>
+   </DockPanel>
+  </Border>
+  <Grid Grid.Column="1">
+   <Grid.RowDefinitions>
+    <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Name="ChartRow" Height="0.85*" MinHeight="202" MaxHeight="320"/>
+    <RowDefinition Height="Auto"/><RowDefinition Height="1.05*" MinHeight="114"/><RowDefinition Height="Auto"/>
+   </Grid.RowDefinitions>
+   <Grid Margin="24,21,24,0">
+    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+    <Border Name="SearchFrame" BorderBrush="#D6DFEC" BorderThickness="1" CornerRadius="8" Height="42">
+     <DockPanel Margin="13,0,7,0">
+      <TextBlock Style="{StaticResource glyph}" Foreground="#546882" FontSize="17" Text="&#xE721;" Margin="0,0,11,0"/>
+      <Button DockPanel.Dock="Right" Name="Clear" Padding="8,4" Visibility="Collapsed" ToolTip="清空搜索 (Esc)">
+       <TextBlock Style="{StaticResource glyph}" Text="&#xE711;" FontSize="12"/>
+      </Button>
+      <Border Name="KeyTip" DockPanel.Dock="Right" BorderBrush="#E0E6F0" BorderThickness="1" Padding="6,2" CornerRadius="4" VerticalAlignment="Center" Margin="3,0,3,0">
+       <TextBlock Text="Ctrl + F" Foreground="{StaticResource muted}" FontSize="11"/>
+      </Border>
+      <Grid>
+       <TextBlock Name="Hint" Foreground="#8390A6" FontSize="14" VerticalAlignment="Center" Text="搜索文件或文件夹，支持 *.zip、多个关键词" IsHitTestVisible="False" TextTrimming="CharacterEllipsis"/>
+       <TextBox Name="Input" FontSize="14" VerticalContentAlignment="Center" Background="Transparent" BorderThickness="0" Foreground="{StaticResource ink}" Padding="0" MaxLength="512"/>
+      </Grid>
+     </DockPanel>
+    </Border>
+    <Button Name="Delete" Grid.Column="1" Style="{StaticResource outline}" Margin="12,0,0,0" Padding="14,7" Foreground="#BD3645" ToolTipService.ShowOnDisabled="True" ToolTip="先选中一个文件或文件夹，再按 Delete 移入回收站">
+     <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource glyph}" Text="&#xE74D;"/><TextBlock Text="删除" Margin="8,0,0,0"/></StackPanel>
+    </Button>
+    <Button Name="Export" Grid.Column="2" Style="{StaticResource outline}" Margin="10,0,10,0" Padding="15,7" ToolTip="导出全部匹配项为 CSV 文件">
+     <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource glyph}" Text="&#xE896;"/><TextBlock Text="导出" Margin="8,0,0,0"/></StackPanel>
+    </Button>
+    <Button Name="Scan" Grid.Column="3" Background="{StaticResource blue}" Foreground="White" Padding="15,7" MinWidth="116" ToolTip="扫描左侧选定的范围 (F5)">
+     <StackPanel Orientation="Horizontal"><TextBlock Name="ScanIcon" Style="{StaticResource glyph}" Text="&#xE72C;"/><TextBlock Name="ScanLabel" Text="扫描全部" FontWeight="SemiBold" Margin="9,0,0,0"/></StackPanel>
+    </Button>
+   </Grid>
+   <DockPanel Grid.Row="1" Margin="24,18,24,15">
+    <Button Name="ToggleChart" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="7,4" ToolTip="收起或展开图表">
+     <TextBlock Style="{StaticResource glyph}" Name="ChartArrow" Text="&#xE70E;" FontSize="13"/>
+    </Button>
+    <Border DockPanel.Dock="Right" Background="#F0F3F8" CornerRadius="8" Padding="3" Height="34">
+     <StackPanel Orientation="Horizontal">
+      <Button Name="Allocated" Style="{StaticResource seg}" Content="占用空间" ToolTip="磁盘分配字节数，同盘硬链接去重"/>
+      <Button Name="Logical" Style="{StaticResource seg}" Content="文件大小" ToolTip="按路径累计文件长度，包括重复硬链接"/>
+     </StackPanel>
+    </Border>
+    <Button Name="Back" DockPanel.Dock="Left" Padding="7,4" Margin="0,0,6,0" ToolTip="上一级 (Alt + ↑)" Visibility="Collapsed">
+     <TextBlock Style="{StaticResource glyph}" Text="&#xE72B;" FontSize="18"/>
+    </Button>
+    <Grid>
+     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" MaxWidth="285"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+     <TextBlock Name="Title" FontWeight="Bold" FontSize="22" Text="全部磁盘" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+     <TextBlock Name="Counts" Grid.Column="1" FontSize="12" Foreground="{StaticResource muted}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="13,5,8,0"/>
+    </Grid>
+   </DockPanel>
+   <Grid Grid.Row="2" Name="ChartArea" Margin="24,0">
+    <Grid.ColumnDefinitions><ColumnDefinition Width="1.54*"/><ColumnDefinition Width="14"/><ColumnDefinition Width="1*" MinWidth="315"/></Grid.ColumnDefinitions>
+    <Border CornerRadius="11" BorderBrush="{StaticResource line}" BorderThickness="1">
+     <DockPanel Margin="15,12,15,14">
+      <DockPanel DockPanel.Dock="Top" Margin="1,0,0,11">
+       <TextBlock Name="Distribution" Text="空间分布" FontWeight="SemiBold" FontSize="15" VerticalAlignment="Center"/>
+       <TextBlock Name="Total" FontWeight="SemiBold" FontSize="15" Foreground="{StaticResource blue}" VerticalAlignment="Center" Margin="10,0,0,0"/>
+       <TextBlock Name="MapTip" Text="点击色块查看" FontSize="12" TextAlignment="Right" VerticalAlignment="Center" Foreground="{StaticResource muted}" TextTrimming="CharacterEllipsis"/>
+      </DockPanel>
+      <Grid Background="#F6F8FC">
+       <Canvas Name="Map" ClipToBounds="True"/>
+       <TextBlock Name="MapEmpty" Foreground="{StaticResource muted}" FontSize="14" TextAlignment="Center" TextWrapping="Wrap" VerticalAlignment="Center" Margin="20" IsHitTestVisible="False"/>
+      </Grid>
+     </DockPanel>
+    </Border>
+    <Border Grid.Column="2" BorderBrush="{StaticResource line}" BorderThickness="1" CornerRadius="11">
+     <DockPanel Margin="15,12,15,11">
+      <DockPanel DockPanel.Dock="Top">
+       <TextBlock Text="文件类型" FontWeight="SemiBold" FontSize="15"/>
+       <TextBlock Text="当前范围 · 点击筛选" FontSize="12" Foreground="{StaticResource muted}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+      </DockPanel>
+      <Grid Margin="0,6,0,0">
+       <Grid.ColumnDefinitions><ColumnDefinition Width="0.85*"/><ColumnDefinition Width="1.13*" MinWidth="147"/></Grid.ColumnDefinitions>
+       <Viewbox Margin="0,4,12,4" MaxWidth="204" MaxHeight="204">
+        <Grid Width="180" Height="180">
+         <Ellipse Width="154" Height="154" StrokeThickness="24" Stroke="#EDF1F7"/>
+         <Canvas Name="Ring" Width="180" Height="180"/>
+         <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False">
+          <TextBlock Name="RingCount" Text="—" HorizontalAlignment="Center" FontWeight="Bold" FontSize="23"/>
+          <TextBlock Text="个文件" Foreground="{StaticResource muted}" FontSize="14" HorizontalAlignment="Center" Margin="0,3,0,0"/>
+         </StackPanel>
+        </Grid>
+       </Viewbox>
+       <UniformGrid Name="Legend" Grid.Column="1" Columns="1" MaxHeight="215" VerticalAlignment="Center"/>
+      </Grid>
+     </DockPanel>
+    </Border>
+   </Grid>
+   <DockPanel Grid.Row="3" Margin="24,16,24,12" LastChildFill="False" Height="36">
+    <Border Background="#F0F3F8" CornerRadius="8" Padding="3">
+     <StackPanel Orientation="Horizontal">
+      <Button Name="Both" Style="{StaticResource seg}" Content="混合"/>
+      <Button Name="Files" Style="{StaticResource seg}" Content="仅文件"/>
+      <Button Name="Folders" Style="{StaticResource seg}" Content="仅文件夹"/>
+     </StackPanel>
+    </Border>
+    <CheckBox Name="Deep" Margin="16,0,0,0" VerticalAlignment="Center" VerticalContentAlignment="Center" Content="包含子目录" Foreground="#44546C" Cursor="Hand" ToolTip="列出当前范围内所有层级的匹配项。搜索、类型或大小筛选自动包含子目录。"/>
+    <Button Name="Limit" DockPanel.Dock="Right" Style="{StaticResource outline}" Margin="8,1,0,1" Padding="12,4">
+     <StackPanel Orientation="Horizontal"><TextBlock Name="LimitText" Text="全部大小"/><TextBlock Style="{StaticResource glyph}" FontSize="10" Text="&#xE70D;" Margin="9,0,0,0"/></StackPanel>
+    </Button>
+    <Button Name="Type" DockPanel.Dock="Right" Style="{StaticResource outline}" Margin="6,1,0,1" Padding="12,4">
+     <StackPanel Orientation="Horizontal"><TextBlock Name="TypeText" Text="全部类型"/><TextBlock Style="{StaticResource glyph}" FontSize="10" Text="&#xE70D;" Margin="9,0,0,0"/></StackPanel>
+    </Button>
+    <Button Name="Reset" Content="重置" Padding="6,4" Foreground="{StaticResource blue}" DockPanel.Dock="Right" Visibility="Collapsed"/>
+   </DockPanel>
+   <Grid Grid.Row="4" Margin="24,0">
+    <DataGrid Name="List" AutoGenerateColumns="False" HeadersVisibility="Column" GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="#EDF0F5"
+      Background="White" BorderThickness="0" IsReadOnly="True" CanUserAddRows="False" CanUserDeleteRows="False"
+      RowHeight="39" ColumnHeaderHeight="33" ColumnHeaderStyle="{StaticResource col}" SelectionUnit="FullRow" SelectionMode="Single"
+      CanUserResizeRows="False" CanUserSortColumns="False" CanUserReorderColumns="False" CanUserResizeColumns="False"
+      HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto" EnableRowVirtualization="True" VirtualizingPanel.VirtualizationMode="Recycling">
+     <DataGrid.RowStyle>
+      <Style TargetType="DataGridRow">
+       <Setter Property="BorderThickness" Value="0"/><Setter Property="Background" Value="White"/>
+       <Setter Property="ToolTip" Value="{Binding Tip}"/>
+       <Setter Property="ToolTipService.InitialShowDelay" Value="650"/>
+       <Style.Triggers>
+        <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#F4F8FF"/></Trigger>
+        <Trigger Property="IsSelected" Value="True"><Setter Property="Background" Value="#E7F0FF"/></Trigger>
+       </Style.Triggers>
+      </Style>
+     </DataGrid.RowStyle>
+     <DataGrid.CellStyle>
+      <Style TargetType="DataGridCell">
+       <Setter Property="Background" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/>
+       <Setter Property="Foreground" Value="{StaticResource ink}"/><Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+       <Style.Triggers><Trigger Property="IsSelected" Value="True"><Setter Property="Foreground" Value="{StaticResource ink}"/><Setter Property="Background" Value="Transparent"/></Trigger></Style.Triggers>
+      </Style>
+     </DataGrid.CellStyle>
+     <DataGrid.Columns>
+      <DataGridTemplateColumn Header="名称" Width="1.4*" MinWidth="125">
+       <DataGridTemplateColumn.CellTemplate><DataTemplate>
+        <DockPanel Margin="12,0,4,0" VerticalAlignment="Center">
+         <Grid Width="18" Height="18" Margin="0,0,10,0">
+          <TextBlock FontFamily="Segoe MDL2 Assets" Text="{Binding Icon}" Foreground="{Binding Tint}" FontSize="16" VerticalAlignment="Center" Visibility="{Binding FileVisible}"/>
+          <Canvas Width="18" Height="18" Visibility="{Binding FolderVisible}">
+           <Path Fill="#E7951D" Data="M0,4 Q0,2 2,2 L7,2 9,4 16,4 Q18,4 18,6 L18,13 0,13 Z"/>
+           <Path Fill="#FFBF49" Data="M0,6 L18,6 18,14 Q18,16 16,16 L2,16 Q0,16 0,14 Z"/>
+          </Canvas>
+         </Grid>
+         <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+        </DockPanel>
+       </DataTemplate></DataGridTemplateColumn.CellTemplate>
+      </DataGridTemplateColumn>
+      <DataGridTemplateColumn Header="所在位置" Width="1*" MinWidth="90">
+       <DataGridTemplateColumn.CellTemplate><DataTemplate>
+        <TextBlock Text="{Binding Location}" Foreground="{StaticResource muted}" Style="{StaticResource cellText}"/>
+       </DataTemplate></DataGridTemplateColumn.CellTemplate>
+      </DataGridTemplateColumn>
+      <DataGridTemplateColumn Header="空间占比" Width="0.78*" MinWidth="106">
+       <DataGridTemplateColumn.CellTemplate><DataTemplate>
+        <DockPanel VerticalAlignment="Center" Margin="12,0">
+         <TextBlock Text="{Binding Percent}" Width="52" TextAlignment="Right" DockPanel.Dock="Right" Foreground="#465774" FontSize="12"/>
+         <Grid VerticalAlignment="Center" Height="6">
+          <Border CornerRadius="3" Background="#E9EEF6"/>
+          <Border CornerRadius="3" Background="#4682F6">
+           <Border.RenderTransform><ScaleTransform ScaleX="{Binding Fraction}"/></Border.RenderTransform>
+          </Border>
+         </Grid>
+        </DockPanel>
+       </DataTemplate></DataGridTemplateColumn.CellTemplate>
+      </DataGridTemplateColumn>
+      <DataGridTemplateColumn Header="占用空间 ↓" Width="119">
+       <DataGridTemplateColumn.CellTemplate><DataTemplate>
+        <TextBlock Text="{Binding Value}" TextAlignment="Right" Style="{StaticResource cellText}" FontWeight="SemiBold"/>
+       </DataTemplate></DataGridTemplateColumn.CellTemplate>
+      </DataGridTemplateColumn>
+      <DataGridTemplateColumn Header="修改时间" Width="147">
+       <DataGridTemplateColumn.CellTemplate><DataTemplate>
+        <TextBlock Text="{Binding Date}" Style="{StaticResource cellText}" Foreground="{StaticResource muted}" FontSize="12"/>
+       </DataTemplate></DataGridTemplateColumn.CellTemplate>
+      </DataGridTemplateColumn>
+      <DataGridTemplateColumn Width="38">
+       <DataGridTemplateColumn.CellTemplate><DataTemplate>
+        <Button Tag="reveal" ToolTip="在资源管理器中定位" Padding="5,5" Margin="2,2">
+         <TextBlock FontFamily="Segoe MDL2 Assets" Text="&#xE8A7;" FontSize="14" Foreground="{StaticResource muted}"/>
+        </Button>
+       </DataTemplate></DataGridTemplateColumn.CellTemplate>
+      </DataGridTemplateColumn>
+     </DataGrid.Columns>
+    </DataGrid>
+    <StackPanel Name="Empty" VerticalAlignment="Center" Margin="0,24,0,0" IsHitTestVisible="False">
+     <TextBlock Name="EmptyTitle" TextAlignment="Center" FontWeight="SemiBold" FontSize="15"/>
+     <TextBlock Name="EmptyHint" TextAlignment="Center" Margin="0,7,0,0" Foreground="{StaticResource muted}"/>
+    </StackPanel>
+   </Grid>
+   <Border Grid.Row="5" BorderBrush="{StaticResource line}" BorderThickness="0,1,0,0">
+    <DockPanel Height="43" Margin="24,0,24,0">
+     <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" Margin="8,0,0,0">
+      <TextBlock Name="Found" Foreground="#425472" VerticalAlignment="Center" Margin="0,0,8,0" FontSize="12"/>
+      <Button Name="Prev" Padding="6" ToolTip="上一页"><TextBlock Style="{StaticResource glyph}" FontSize="11" Text="&#xE76B;"/></Button>
+      <Button Name="Next" Padding="6" ToolTip="下一页"><TextBlock Style="{StaticResource glyph}" FontSize="11" Text="&#xE76C;"/></Button>
+     </StackPanel>
+     <Ellipse Name="Dot" Width="7" Height="7" Fill="#14A589" VerticalAlignment="Center" Margin="0,0,9,0"/>
+     <TextBlock Name="Status" Text="正在读取本地索引…" VerticalAlignment="Center" Foreground="{StaticResource muted}" TextTrimming="CharacterEllipsis" FontSize="12"/>
+    </DockPanel>
+   </Border>
+  </Grid>
+ </Grid>
+</Window>
+
