@@ -14,16 +14,18 @@ using System.Windows.Threading;
 
 namespace DiskScan {
     internal sealed partial class Main {
-        bool assetView,expanded;
+        bool assetView,expanded,externalPreview;
         int family;
-        string format="",jumpTo,previousQuery;
+        string format="",jumpTo,previousQuery,previewPath;
+        bool linkingRow;
         bool restoreChart;
         Grid stage;
         StackPanel tools;
         Player player;
         Preview activePreview;
         CancellationTokenSource previewRequest=new CancellationTokenSource();
-        readonly SemaphoreSlim decoding=new SemaphoreSlim(2);
+        readonly PreviewCache previews=new PreviewCache();
+        long lastSelection;
         readonly SemaphoreSlim miniSlots=new SemaphoreSlim(2);
         readonly System.Collections.Generic.Dictionary<DataGridRow,CancellationTokenSource> miniTasks=
             new System.Collections.Generic.Dictionary<DataGridRow,CancellationTokenSource>();
@@ -90,17 +92,25 @@ namespace DiskScan {
                 b.Click+=(s,e)=>{family=j;format="";jumpTo=null;FamilyButtons();Refresh(false);};
                 Get<StackPanel>("Families").Children.Add(b);
             }
-            table.SelectionChanged+=(s,e)=>{if(assetView)PreviewSelected();};
+            table.SelectionChanged+=(s,e)=>{if(assetView&&!linkingRow)PreviewSelected();};
             table.LoadingRow+=(s,e)=>{if(mini)Miniature(e.Row);};
             table.UnloadingRow+=(s,e)=>CancelMini(e.Row);
             Bind("Mini",()=>SetMini(!mini));Bind("Plugins",PluginSettings);
-            Window.Closed+=(s,e)=>{CancelAllMinis();StopPreview();};
+            Window.Closed+=(s,e)=>{
+                CancelAllMinis();StopPreview();
+                if(externalPreview)new Thread(Plugins.Close){Name="DiskScan decoder cleanup"}.Start();
+            };
         }
         void FamilyButtons() {
             var panel=Get<StackPanel>("Families");
             foreach(Button b in panel.Children)Ui.Active(b,(int)b.Tag==family);
             Txt("FormatText").Text=format==""?"全部格式":format.ToUpperInvariant();
             Btn("FormatMenu").Foreground=format==""?Ui.Grey:Ui.Blue;
+            if(family==1||format==".uasset"||format==".umap"||format==".blend"){
+                bool blend=format==".blend";
+                externalPreview=true;
+                ThreadPool.QueueUserWorkItem(_=>Plugins.Warm(blend));
+            }
         }
         void Formats() {
             var menu=Drop("FormatMenu");menu.MaxHeight=410;
@@ -115,6 +125,8 @@ namespace DiskScan {
             jumpTo=r.Hit.Full;previousQuery=input.Text;
             settings=true;input.Text="\""+r.Name+"\"";settings=false;
             family=r.Hit.E.Asset;format="";Studio(true);
+            // Start decoding from the original hit while the index query is still running.
+            if(jumpTo!=null)PreviewSelected(r);
         }
         void Expand(bool value) {
             expanded=value&&assetView;
@@ -166,11 +178,16 @@ namespace DiskScan {
             if(jumpTo!=null) {
                 string name=jumpTo;jumpTo=null;
                 var row=table.Items.Cast<Row>().FirstOrDefault(x=>x.Hit.Full==name);
-                if(row!=null) {table.SelectedItem=row;table.ScrollIntoView(row);table.Focus();return;}
+                if(row!=null) {
+                    linkingRow=previewPath==name;
+                    try{table.SelectedItem=row;}finally{linkingRow=false;}
+                    table.ScrollIntoView(row);table.Focus();return;
+                }
             }
             if(table.SelectedItem==null) {Expand(false);PreviewSelected();}
         }
         void StopPreview() {
+            previewPath=null;
             previewRequest.Cancel();
             if(player!=null){player.Dispose();player=null;}
             activePreview?.Release();activePreview=null;
@@ -187,9 +204,13 @@ namespace DiskScan {
                  Margin=new Thickness(2,0,2,0),Background=Ui.Brush("#F0F3F9")};
             b.Click+=(s,e)=>action();tools.Children.Add(b);return b;
         }
-        async void PreviewSelected() {
+        void ReloadPreview() {
+            previews.Clear();
+            PreviewSelected();
+        }
+        async void PreviewSelected(Row immediate=null) {
             StopPreview();
-            var row=table.SelectedItem as Row;
+            var row=immediate??table.SelectedItem as Row;
             Get<DockPanel>("AssetFoot").Visibility=Show(row!=null);Btn("ExpandPreview").IsEnabled=row!=null;
             if(row==null) {
                 Txt("AssetTitle").Text="资产预览";Txt("AssetInfo").Text="选中一项查看内容与文件属性";
@@ -197,49 +218,49 @@ namespace DiskScan {
                 Hint("↑ ↓ 切换文件     空格展开     Esc 收起");return;
             }
             var h=row.Hit;string path=h.Full;
+            previewPath=path;
             Txt("AssetTitle").Text=row.Name;Txt("AssetTitle").ToolTip=path;
             Txt("AssetPath").Text=path;Txt("AssetPath").ToolTip=path;
             string ext=Path.GetExtension(row.Name).TrimStart('.').ToUpperInvariant();
             string lead=ext+"    "+Ui.F(h.E.Bytes)+"    ";
             Txt("AssetInfo").Text=lead+row.Date;
             bool external=h.E.Asset==1||ext=="BLEND";
+            if(external)externalPreview=true;
             Hint(external?"后台插件解码中，切换文件可取消":"正在读取预览…");
-            Message(external?(ext=="BLEND"?"正在通过 Blender 读取场景网格…":"正在通过 Unreal Engine 载入资产副本…"):"正在加载…");
             previewRequest=new CancellationTokenSource();
             var ct=previewRequest.Token;
+            var clock=System.Diagnostics.Stopwatch.StartNew();
+            var loadingTick=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(160)};
+            loadingTick.Tick+=(s,e)=>{
+                if(ct.IsCancellationRequested){loadingTick.Stop();return;}
+                if(stage.Children.Count==0)
+                    Message(external?(ext=="BLEND"?"Blender 正在读取场景网格…":"Unreal Engine 正在加载资产副本…"):"正在解码文件…");
+                Hint("正在读取  ·  "+clock.Elapsed.TotalSeconds.ToString("0.0")+" 秒  ·  可切换文件取消");
+                loadingTick.Interval=TimeSpan.FromMilliseconds(400);
+            };
+            loadingTick.Start();
             try {
-                await Task.Delay(135,ct);
-                await decoding.WaitAsync(ct);
-                Preview result;
-                try{result=await Task.Run(()=>Preview.Read(path,ct),ct);}
-                finally{decoding.Release();}
+                long now=System.Diagnostics.Stopwatch.GetTimestamp();
+                bool rapid=now-lastSelection<System.Diagnostics.Stopwatch.Frequency/8;
+                lastSelection=now;
+                Preview result=await Task.Run(()=>previews.Read(path,external,rapid,ct),ct);
                 if(ct.IsCancellationRequested){result.Release();return;}
                 activePreview=result;stage.Children.Clear();
                 Txt("AssetInfo").Text=lead+result.Info;Txt("AssetInfo").ToolTip=Txt("AssetInfo").Text;
                 Hint(result.Hint);
                 if(result.Media!=null)player=new Player(stage,Window,result,Hint);
                 else if(result.Image!=null)Picture(result,ct);
-                else if(result.Mesh!=null){Model(result.Mesh);if(!string.IsNullOrEmpty(result.Text))ObjectProperties(result.Text);}
+                else if(result.Mesh!=null){Model(result.Mesh);if(!string.IsNullOrEmpty(result.Text))ObjectProperties(result);}
 
                 else ReadOnlyText(result);
             }catch(OperationCanceledException){}
             catch(Exception ex) {
                 if(ct.IsCancellationRequested)return;
                 Message(ex is IOException||ex is InvalidDataException?ex.Message:"此文件无法预览，可能已损坏、加密或使用了暂不支持的编码。");
-                Hint("可在「解码插件」中检查程序路径，或使用「定位」查看原文件。");
-            }
+                Hint("可在「解码插件」中检查程序路径，或按 Ctrl+R 重试。");
+            }finally{loadingTick.Stop();}
         }
-        void ReadOnlyText(Preview p) {
-            var box=new TextBox{Text=p.Summary??p.Text,Background=Brushes.Transparent,Foreground=Ui.Brush("#D5E6F9"),
-                CaretBrush=Brushes.White,IsReadOnly=true,FontFamily=new FontFamily("Consolas, Microsoft YaHei UI"),
-                Padding=new Thickness(14),FontSize=13,BorderThickness=new Thickness(0),AcceptsReturn=true,
-                HorizontalScrollBarVisibility=ScrollBarVisibility.Auto,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
-            stage.Children.Add(box);
-            void Put(string s){box.Text=s;box.ScrollToHome();}
-            if(p.Summary!=null){Tool("结构与属性",()=>Put(p.Summary));Tool(p.Info.Contains("·  UE ")?"序列化属性":"源文件",()=>Put(p.Text));}
-            Tool("换行",()=>box.TextWrapping=box.TextWrapping==TextWrapping.Wrap?TextWrapping.NoWrap:TextWrapping.Wrap);
-            Tool("A−",()=>box.FontSize=Math.Max(10,box.FontSize-1));Tool("A+",()=>box.FontSize=Math.Min(28,box.FontSize+1));
-        }
+
 
         static Brush Checkerboard() {
             var tile=new DrawingGroup();
@@ -288,16 +309,13 @@ namespace DiskScan {
                 }
             }
             Tool("−",()=>Zoom(zoom.ScaleX/1.35));Tool("适应",()=>Zoom(1));Tool("+",()=>Zoom(zoom.ScaleX*1.35));
-            if(!string.IsNullOrEmpty(p.Text))ObjectProperties(p.Text);
+            if(!string.IsNullOrEmpty(p.Text))ObjectProperties(p);
         }
-        void ObjectProperties(string contents) {
-            var box=new TextBox{Text=contents,Background=Ui.Brush("#192234"),Foreground=Ui.Brush("#D5E6F9"),IsReadOnly=true,
-                TextWrapping=TextWrapping.NoWrap,FontFamily=new FontFamily("Consolas, Microsoft YaHei UI"),BorderThickness=new Thickness(0),
-                Padding=new Thickness(12),VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Auto,Visibility=Visibility.Collapsed};
-            stage.Children.Add(box);
-            Button toggle=null;
+        void ObjectProperties(Preview p) {
+            Control box=null;Button toggle=null;
             toggle=Tool("对象属性",()=>{
-                bool show=box.Visibility!=Visibility.Visible;
+                bool show=box==null||box.Visibility!=Visibility.Visible;
+                if(box==null){box=SourceControl(p.Text,p.TextIndex,false,13);stage.Children.Add(box);}
                 box.Visibility=Show(show);toggle.Content=show?"返回预览":"对象属性";
             });
         }

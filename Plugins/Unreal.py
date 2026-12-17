@@ -3,7 +3,7 @@ import os
 import traceback
 import unreal
 
-folder = os.path.dirname(os.path.abspath(__file__))
+folder = globals().get("job_dir",os.path.dirname(os.path.abspath(__file__)))
 def output(name):
     return os.path.join(folder, name)
 
@@ -82,6 +82,9 @@ def describe(asset, package, kind):
 def decode():
     with open(output("package.txt"),encoding="utf-8-sig") as file:
         package = file.read().strip()
+    if "job_dir" in globals():
+        registry = unreal.AssetRegistryHelpers.get_asset_registry()
+        registry.scan_paths_synchronous([package.rsplit("/",1)[0]],True)
     asset = unreal.load_asset(package)
     if not asset:
         registry = unreal.AssetRegistryHelpers.get_asset_registry()

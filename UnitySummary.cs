@@ -19,13 +19,14 @@ namespace DiskScan {
             int n=tail.IndexOfAny(new[]{' ',',','}'});
             return n<0?tail:tail.Substring(0,n);
         }
-        public static string Make(string text,string ext) {
+        public static string Make(string text,string ext,System.Threading.CancellationToken ct) {
             var records=new List<Record>();
             var properties=new List<string>();
             Record obj=null;
             using(var source=new StringReader(text)) {
                 string raw;
                 while((raw=source.ReadLine())!=null) {
+                    ct.ThrowIfCancellationRequested();
                     string line=raw.Trim();
                     if(line.StartsWith("--- !u!")) {
                         obj=new Record{Id=Field(line,"&")};records.Add(obj);
@@ -66,6 +67,7 @@ namespace DiskScan {
             var seen=new HashSet<Record>();
             var todo=new Stack<Tuple<Record,int>>();
             void Append(Record r,int depth) {
+                ct.ThrowIfCancellationRequested();
                 if(!seen.Add(r))return;
                 string pad=new string(' ',depth*2);
                 sb.AppendLine(pad+(r.Children.Count>0?"▾ ":"• ")+(string.IsNullOrEmpty(r.Name)?"#"+r.Id:r.Name));

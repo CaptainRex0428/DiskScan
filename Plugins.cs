@@ -17,6 +17,9 @@ namespace DiskScan {
         static readonly string Temp=Path.GetFullPath(Path.Combine(Path.GetTempPath(),"DiskScan-Decoders"));
         public static string Blender="",Unreal="";
         public static bool BlendEnabled=true,UEEnabled=true;
+#if TEST
+        public static int UnrealStarts,BlenderStarts;
+#endif
         public static string FindBlender() {
             var roots=new List<string>();
             string registered=Environment.GetEnvironmentVariable("TOOLS_ROOT");
@@ -73,6 +76,7 @@ namespace DiskScan {
             Directory.CreateDirectory(Path.GetDirectoryName(Settings));
             File.WriteAllLines(Settings,new[]{blender,unreal,blend?"1":"0",ue?"1":"0"});
             Blender=blender;Unreal=unreal;BlendEnabled=blend;UEEnabled=ue;
+            ThreadPool.QueueUserWorkItem(_=>{blenderWorker.Prepare(false);ueWorker.Prepare(false);});
         }
         static string Q(string p)=>"\""+p+"\"";
         static void Script(string name,string output) {
@@ -80,21 +84,142 @@ namespace DiskScan {
             using(var f=new FileStream(Path.Combine(output,name),FileMode.CreateNew,FileAccess.Write))
                 resource.CopyTo(f);
         }
-        static void Run(string exe,string args,string folder,CancellationToken ct) {
-            ct.ThrowIfCancellationRequested();
-            var start=new ProcessStartInfo(exe,args){WorkingDirectory=folder,UseShellExecute=false,CreateNoWindow=true,
-                WindowStyle=ProcessWindowStyle.Hidden,RedirectStandardError=true,RedirectStandardOutput=true};
-            using(var process=Process.Start(start)){
+        // Each process is private to this DiskScan instance. Only one job can touch
+        // a worker at a time, and no wait for it occurs on the WPF dispatcher.
+        sealed class Worker {
+            readonly bool blend;
+            readonly SemaphoreSlim gate=new SemaphoreSlim(1,1);
+            readonly Timer idle;
+            Process process;
+            string root,program;
+            long lastUse;
+            long initialBytes;
+            bool retire;
+            public Worker(bool isBlender){
+                blend=isBlender;
+                idle=new Timer(_=>{
+                    if(!gate.Wait(0))return;
+                    try {
+                        if(Stopwatch.GetTimestamp()-lastUse>=90L*Stopwatch.Frequency)Stop();
+                    }finally{gate.Release();}
+                },null,Timeout.Infinite,Timeout.Infinite);
+            }
+            void Start(string exe){
+                root=Path.Combine(Temp,Guid.NewGuid().ToString("N"));
+                Directory.CreateDirectory(root);
+                program=exe;
+                Script("Worker.py",root);Script(blend?"Blender.py":"Unreal.py",root);
+                string script=Q(Path.Combine(root,"Worker.py"));
+                string args;
+                if(blend)args="--background --factory-startup --disable-autoexec --python-exit-code 1 --python "+script;
+                else {
+                    Directory.CreateDirectory(Path.Combine(root,"Content"));
+                    var host=Path.Combine(root,"DiskScanHost.uproject");
+                    File.WriteAllText(host,"{\"FileVersion\":3,\"Plugins\":[{\"Name\":\"PythonScriptPlugin\",\"Enabled\":true},{\"Name\":\"EditorScriptingUtilities\",\"Enabled\":true}]}");
+                    args=Q(host)+" -run=pythonscript -script="+script+
+                        " -nullrhi -unattended -nosplash -nop4 -nosound -NoLiveCoding -NoShaderCompile -NoCrashDialog -NoAutoSave -NoAnalytics -NoEpicPortal -stdout";
+                }
+                process=Process.Start(new ProcessStartInfo(exe,args){WorkingDirectory=root,UseShellExecute=false,CreateNoWindow=true,
+                    WindowStyle=ProcessWindowStyle.Hidden,RedirectStandardError=true,RedirectStandardOutput=true});
                 process.BeginOutputReadLine();process.BeginErrorReadLine();
-                using(ct.Register(()=>{try{if(!process.HasExited)process.Kill();}catch{}}))process.WaitForExit();
-                ct.ThrowIfCancellationRequested();
-                if(!File.Exists(Path.Combine(folder,"result.txt"))) {
-                    string failure=Path.Combine(folder,"failure.txt");
-                    throw new IOException(File.Exists(failure)?File.ReadAllText(failure):
-                        "解码器未返回可用数据。请检查插件路径、文件版本及依赖。退出码 "+process.ExitCode);
+#if TEST
+                if(blend)BlenderStarts++;else UnrealStarts++;
+#endif
+            }
+            void Stop(){
+                idle.Change(Timeout.Infinite,Timeout.Infinite);
+                if(process!=null){
+                    try{if(!process.HasExited)process.Kill();process.WaitForExit();}
+                    catch(Exception){}
+                    process.Dispose();process=null;
+                }
+                Clean(root);root=null;retire=false;initialBytes=0;
+            }
+            public void Close(){
+                gate.Wait();
+                try{Stop();}finally{gate.Release();}
+            }
+            void ArmIdle() {
+                lastUse=Stopwatch.GetTimestamp();
+                idle.Change(91000,Timeout.Infinite);
+            }
+            public void Prepare(bool start){
+                if(!gate.Wait(0))return;
+                try{
+                    if(shuttingDown)return;
+                    string exe=blend?Blender:Unreal;
+                    bool enabled=(blend?BlendEnabled:UEEnabled)&&File.Exists(exe);
+                    if(process!=null&&(!enabled||process.HasExited||program!=exe||retire))Stop();
+                    if(start&&enabled&&process==null)Start(exe);
+                    if(process!=null)ArmIdle();
+                }catch{Stop();}finally{gate.Release();}
+            }
+            void WaitFor(string path,CancellationToken ct,bool inFlight=false) {
+                while(!File.Exists(path)){
+                    // Let near-complete exports finish on a rapid selection change.
+                    // The UI never waits for this grace period or displays the old job.
+                    if(inFlight&&ct.IsCancellationRequested&&!shuttingDown) {
+                        for(int i=0;i<16&&!File.Exists(path)&&!process.HasExited;i++)Thread.Sleep(10);
+                        if(File.Exists(path))return;
+                    }
+                    ct.ThrowIfCancellationRequested();
+                    if(process.HasExited)throw new IOException("解码器已退出，请检查文件版本、插件与依赖。退出码 "+process.ExitCode);
+                    ct.WaitHandle.WaitOne(12);
+                }
+            }
+            public void Read(string source,string folder,CancellationToken ct){
+                gate.Wait(ct);
+                bool sent=false;
+                string content=null;
+                try {
+                    ct.ThrowIfCancellationRequested();
+                    string exe=blend?Blender:Unreal;
+                    if(!(blend?BlendEnabled:UEEnabled)||!File.Exists(exe))throw new IOException(blend?
+                        "请在「解码插件」中启用 Blender 并选择 blender.exe。":"请在「解码插件」中启用 Unreal 并选择 UnrealEditor-Cmd.exe。");
+                    if(process!=null&&(process.HasExited||program!=exe||retire))Stop();
+                    if(process==null)Start(exe);
+                    string job=Path.GetFileName(folder);
+                    if(blend)File.WriteAllText(Path.Combine(folder,"source.txt"),source);
+                    else {
+                        content=Path.Combine(root,"Content",job);
+                        UseUnreal(source,folder,content,ct);
+                    }
+                    WaitFor(Path.Combine(root,"ready"),ct);
+                    if(initialBytes==0){process.Refresh();initialBytes=process.PrivateMemorySize64;}
+                    ct.ThrowIfCancellationRequested();
+                    string tmp=Path.Combine(root,"pending.tmp");
+                    File.WriteAllText(tmp,job,Encoding.ASCII);
+                    File.Move(tmp,Path.Combine(root,"pending"));
+                    sent=true;
+                    WaitFor(Path.Combine(folder,"complete"),ct,true);
+                    sent=false;
+                    // Editors can retain imported data across jobs. Restart between jobs
+                    // if the resident process grew substantially, never limit a decode.
+                    process.Refresh();retire=process.PrivateMemorySize64-initialBytes>1024L*1024*1024;
+                    ct.ThrowIfCancellationRequested();
+                    if(!File.Exists(Path.Combine(folder,"result.txt"))){
+                        string failure=Path.Combine(folder,"failure.txt");
+                        throw new IOException(File.Exists(failure)?File.ReadAllText(failure):"解码器未返回可用数据。");
+                    }
+                }catch {
+                    // A cancelled job must not continue writing into an abandoned folder.
+                    // If still launching, keep the worker available for the new selection.
+                    if(sent||process==null||process.HasExited)Stop();
+                    throw;
+                }finally{
+                    try{
+                        if(root!=null&&content!=null&&Directory.Exists(content)) {
+                            try{Directory.Delete(content,true);}catch(IOException){}catch(UnauthorizedAccessException){}
+                        }
+                        if(process!=null)ArmIdle();
+                    }finally{gate.Release();}
                 }
             }
         }
+        static readonly Worker blenderWorker=new Worker(true),ueWorker=new Worker(false);
+        static volatile bool shuttingDown;
+        public static void Warm(bool blend){(blend?blenderWorker:ueWorker).Prepare(true);}
+        public static void Close(){shuttingDown=true;blenderWorker.Close();ueWorker.Close();}
         internal static void Clean(string folder){
             if(string.IsNullOrEmpty(folder))return;
             try {
@@ -112,33 +237,22 @@ namespace DiskScan {
                 while((n=src.Read(buffer,0,buffer.Length))>0){ct.ThrowIfCancellationRequested();dst.Write(buffer,0,n);}
             }
         }
-        static void UseUnreal(string path,string folder,CancellationToken ct) {
-            if(!UEEnabled||!File.Exists(Unreal))throw new IOException("请在「解码插件」中启用 Unreal 并选择 UnrealEditor-Cmd.exe。");
-            var content=Directory.CreateDirectory(Path.Combine(folder,"Content")).FullName;
+        static void UseUnreal(string path,string folder,string content,CancellationToken ct) {
+            Directory.CreateDirectory(content);
             string name=Path.GetFileNameWithoutExtension(path);
             if(name.IndexOfAny(new[]{' ','.','\'',';','#','&','!','%','+'})>=0)name="ImportedAsset";
             foreach(string ext in new[]{Path.GetExtension(path),".uexp",".ubulk",".uptnl",".m.ubulk"}) {
                 string from=Path.Combine(Path.GetDirectoryName(path),Path.GetFileNameWithoutExtension(path)+ext);
                 if(File.Exists(from))Copy(from,Path.Combine(content,name+ext),ct);
             }
-            File.WriteAllText(Path.Combine(folder,"package.txt"),"/Game/"+name);
-            var host=Path.Combine(folder,"DiskScanHost.uproject");
-            File.WriteAllText(host,"{\"FileVersion\":3,\"Plugins\":[{\"Name\":\"PythonScriptPlugin\",\"Enabled\":true},{\"Name\":\"EditorScriptingUtilities\",\"Enabled\":true}]}");
-            Script("Unreal.py",folder);
-            Run(Unreal,Q(host)+" -run=pythonscript -script="+Q(Path.Combine(folder,"Unreal.py"))+
-                " -nullrhi -unattended -nosplash -nop4 -nosound -NoLiveCoding -NoShaderCompile -NoCrashDialog -NoAutoSave -NoAnalytics -NoEpicPortal -stdout",folder,ct);
+            File.WriteAllText(Path.Combine(folder,"package.txt"),"/Game/"+Path.GetFileName(content)+"/"+name);
         }
         public static Preview Decode(string path,bool blend,CancellationToken ct) {
             var folder=Path.Combine(Temp,Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(folder);
             bool retain=false;
             try {
-                if(blend) {
-                    if(!BlendEnabled||!File.Exists(Blender))throw new IOException("请在「解码插件」中启用 Blender 并选择 blender.exe。");
-                    Script("Blender.py",folder);
-                    Run(Blender,"--background --factory-startup --disable-autoexec --python-exit-code 1 --python "+
-                        Q(Path.Combine(folder,"Blender.py"))+" -- "+Q(path)+" "+Q(folder),folder,ct);
-                }else UseUnreal(path,folder,ct);
+                (blend?blenderWorker:ueWorker).Read(path,folder,ct);
                 ct.ThrowIfCancellationRequested();
                 var info=File.ReadAllText(Path.Combine(folder,"result.txt")).Trim();
                 string asset=null;
@@ -174,6 +288,7 @@ namespace DiskScan {
                     else p.Summary=summary;
                 }
                 p.Info=info+(string.IsNullOrEmpty(p.Info)?"":"  ·  "+p.Info);
+                p.LinkedData=blend&&File.Exists(Path.Combine(folder,"linked"));
                 if(p.Media!=null){p.Scratch=folder;retain=true;}
                 return p;
             }finally{if(!retain)Clean(folder);}
@@ -187,7 +302,7 @@ namespace DiskScan {
                 Background=Brushes.White,FontFamily=Window.FontFamily,FontSize=13};
             var stack=new StackPanel();w.Content=new Border{Padding=new Thickness(24),Background=Brushes.White,Child=stack};
             stack.Children.Add(Ui.T("解码插件",20,Ui.Ink,true));
-            var note=new TextBlock{Text="仅预览可信资产。选中相应格式时，DiskScan 会启动本机解码器，切换文件可取消。",TextWrapping=TextWrapping.Wrap,Foreground=Ui.Grey,Margin=new Thickness(0,6,0,3)};
+            var note=new TextBlock{Text="仅预览可信资产。筛选 Unreal 或 .blend 时提前启动解码器，连续浏览时复用，空闲约 90 秒后退出。",TextWrapping=TextWrapping.Wrap,Foreground=Ui.Grey,Margin=new Thickness(0,6,0,3)};
             stack.Children.Add(note);
             Button MakeButton(string label,Action action) {
                 var b=new Button{Content=label,Padding=new Thickness(12,6,12,6),Margin=new Thickness(7,0,0,0),Style=(Style)Window.FindResource("outline")};
@@ -222,7 +337,10 @@ namespace DiskScan {
                 }catch(Exception ex){MessageBox.Show(w,ex.Message,"DiskScan");}
             });
             save.Background=Ui.Blue;save.Foreground=Brushes.White;row.Children.Add(save);stack.Children.Add(row);
-            if(w.ShowDialog()==true&&assetView&&table.SelectedItem!=null)PreviewSelected();
+            if(w.ShowDialog()==true) {
+                previews.Clear();
+                if(assetView&&table.SelectedItem!=null)PreviewSelected();
+            }
         }
     }
 }

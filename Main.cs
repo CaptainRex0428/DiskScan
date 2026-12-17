@@ -19,7 +19,7 @@ using System.Windows.Interop;
 [assembly:AssemblyTitle("DiskScan")]
 [assembly:AssemblyDescription("本地文件搜索、磁盘空间分析与游戏资产预览")]
 [assembly:AssemblyProduct("DiskScan")]
-[assembly:AssemblyVersion("1.3.0.0")]
+[assembly:AssemblyVersion("1.4.0.0")]
 
 namespace DiskScan {
     internal class Program {
@@ -122,6 +122,7 @@ namespace DiskScan {
                     e.Handled=true;table.SelectedItem=row;
                     var menu=new ContextMenu();
                     if(!assetView&&row.Hit.E.Asset>0)AddMenu(menu,"预览游戏资产    空格",()=>InspectRow(row));
+                    if(assetView)AddMenu(menu,"重新读取预览    Ctrl+R",ReloadPreview);
                     if(row.Hit.E.Folder)AddMenu(menu,"进入文件夹",()=>Open(row.Hit));
                     AddMenu(menu,"在资源管理器中定位",()=>Reveal(row.Hit));
                     AddMenu(menu,"复制完整路径    Ctrl+C",()=>Copy(row.Hit.Full));
@@ -162,7 +163,10 @@ namespace DiskScan {
             if(player!=null&&!input.IsKeyboardFocusWithin&&Keyboard.Modifiers==ModifierKeys.None &&
                 player.KeyDown(e.Key,e.IsRepeat)){e.Handled=true;return;}
             bool ctrl=(Keyboard.Modifiers&ModifierKeys.Control)!=0;
-            if(e.Key==Key.F&&ctrl){input.Focus();input.SelectAll();}
+            if(e.Key==Key.R&&ctrl&&assetView&&table.SelectedItem is Row) {
+                if(!e.IsRepeat)ReloadPreview();
+            }
+            else if(e.Key==Key.F&&ctrl){input.Focus();input.SelectAll();}
             else if(e.Key==Key.Escape && expanded){Expand(false);}
             else if(e.Key==Key.Space && table.IsKeyboardFocusWithin && !e.IsRepeat && table.SelectedItem is Row inspect) {
                 if(assetView)Expand(!expanded);else if(inspect.Hit.E.Asset>0)InspectRow(inspect);
@@ -423,6 +427,7 @@ namespace DiskScan {
         }
         async void Scan() {
             if(busy||exporting)return;
+            previews.Clear();
             var targets=Volumes().ToList();if(targets.Count==0)return;
             note="";busy=true;operation=new CancellationTokenSource();
             var ct=operation.Token;
@@ -477,7 +482,8 @@ namespace DiskScan {
         }
         void Details() {
             var info=new StringBuilder();
-            info.AppendLine("DiskScan   ·   本地索引  1.3\n");
+            info.AppendLine("DiskScan   ·   本地索引  1.4\n");
+            info.AppendLine("Ctrl+R 刷新当前预览，F5 重新扫描。");
             info.AppendLine("「资产预览」中用上下键切换文件。空格播放或暂停媒体，其他预览用空格放大。");
             foreach(var v in Volumes()) {
                 var idx=v.Active;

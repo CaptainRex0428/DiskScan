@@ -17,9 +17,14 @@ namespace DiskScan {
         public BitmapSource Image;
         public MeshGeometry3D Mesh;
         public MediaInfo Media;
+        public bool LinkedData;
+        public List<SourceRange> TextIndex,SummaryIndex;
         public string Scratch;
         public string Text,Summary,Info="",Hint="",Codec="";
-        public void Release(){Plugins.Clean(Scratch);Scratch=null;}
+        public void Release(){
+            string folder=Scratch;Scratch=null;
+            if(folder!=null)ThreadPool.QueueUserWorkItem(_=>Plugins.Clean(folder));
+        }
         public int Width,Height;
         public static FileStream Open(string file) =>
             new FileStream(file,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete,65536,FileOptions.SequentialScan);
@@ -81,7 +86,7 @@ namespace DiskScan {
                         while((n=reader.Read(data,0,data.Length))!=0){ct.ThrowIfCancellationRequested();contents.Append(data,0,n);}
                     }
                     p.Text=contents.ToString();
-                    if(ext=="unity"||ext=="prefab"||ext=="mat")p.Summary=UnitySummary.Make(p.Text,ext);
+                    if(ext=="unity"||ext=="prefab"||ext=="mat")p.Summary=UnitySummary.Make(p.Text,ext,ct);
                     p.Info=(group==6?"着色器源码":p.Summary!=null?"Unity 文本资产":"文本预览")+"  ·  "+p.Text.Length.ToString("N0")+" 字符";
                     p.Hint="只读  ·  不执行代码";
                 }

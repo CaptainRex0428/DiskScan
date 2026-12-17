@@ -5,8 +5,16 @@ import struct
 import sys
 import bpy
 
-source, destination = sys.argv[sys.argv.index("--") + 1:]
+if "job_dir" in globals():
+    destination = job_dir
+    with open(os.path.join(destination,"source.txt"),encoding="utf-8-sig") as request:
+        source = request.read()
+else:
+    source, destination = sys.argv[sys.argv.index("--") + 1:]
 bpy.ops.wm.open_mainfile(filepath=source, use_scripts=False, load_ui=False)
+if bpy.data.libraries or bpy.data.cache_files:
+    with open(os.path.join(destination,"linked"),"wb"):
+        pass
 deps = bpy.context.evaluated_depsgraph_get()
 objects = verts = faces = 0
 with open(os.path.join(destination, "scene.mesh"), "wb") as stream:

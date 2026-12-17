@@ -141,7 +141,26 @@ namespace DiskScan {
                     Check(player.Position>35.05,"playback past 30s "+Txt("AssetHint").Text);Shot("audio");
                 }
                 table.SelectedItem=Find(".png");table.SelectedItem=Find(".obj");await Select(".usf");
-                Check(player==null&&stage.Children.OfType<TextBox>().Single().Text.EndsWith("// EOF"),"rapid switch and full shader source");
+                var virtualText=stage.Children.OfType<ListBox>().Single();
+                var lastBlock=virtualText.Items.Cast<SourceRange>().Last();
+                Check(player==null&&lastBlock.Content.EndsWith("// EOF")&&activePreview.Text.EndsWith("// EOF"),"rapid switch and full shader source");
+                Shot("text-top");
+                var scroll=FindChild<ScrollViewer>(virtualText);
+                scroll.ScrollToEnd();await Task.Delay(180);Window.UpdateLayout();
+                Check(virtualText.ItemContainerGenerator.ContainerFromItem(lastBlock)!=null,"virtual text reaches EOF");
+                var endBox=FindChild<TextBox>(virtualText.ItemContainerGenerator.ContainerFromItem(lastBlock));
+                Check(endBox.Text.EndsWith("// EOF")&&scroll.VerticalOffset>=scroll.ScrollableHeight-1,"last block bound and scrolled to bottom");
+                Shot("text-end");
+                var original=activePreview;
+                await Select(".obj");await Select(".usf");
+                Check(ReferenceEquals(original,activePreview),"cache hit for unchanged file");
+                await Select(".obj");
+                File.AppendAllText(Path.Combine(dir,"Outline.usf"),"\n// file modified");
+                await Select(".usf");
+                Check(!ReferenceEquals(original,activePreview)&&activePreview.Text.EndsWith("// file modified"),"cache invalidation on live changes");
+                for(int i=0;i<12;i++){table.SelectedItem=Find(i%2==0?"Wide.png":".obj");await Task.Delay(9);}
+                await Select(".mat");await Task.Delay(150);
+                Check(activePreview.Summary.Contains("_Smoothness")&&stage.Children.OfType<TextBox>().Any(),"only final selection is displayed");
                 Window.Width=1004;Window.Height=660;
                 family=2;format=".png";FamilyButtons();Refresh(false);await Wait();
                 Check(page.Total==2,"family and extension");
@@ -181,14 +200,16 @@ namespace DiskScan {
                         await Select("Cube.fbx");Check(activePreview.Mesh?.TriangleIndices.Count>0,"FBX geometry");
                     }
                     if(File.Exists(Path.Combine(samples,"Cube.uasset"))&&File.Exists(Path.Combine(samples,"PreviewTest.blend"))) {
-                        table.SelectedItem=Find("Cube.uasset");await Task.Delay(700);
-                        Check(activePreview==null,"engine load in progress before switching");
+                        family=1;FamilyButtons();family=0;FamilyButtons();
+                        table.SelectedItem=Find("Cube.uasset");await Task.Delay(230);
+                        Console.WriteLine("Switch away during UE initialization");
                     }
+                    Preview cube=null,blend=null;
                     foreach(string asset in new[]{"PreviewTest.blend","Cube.uasset","AICON-Green.uasset","BasicShapeMaterial.uasset"}) {
                         if(!File.Exists(Path.Combine(samples,asset)))continue;
                         await Select(asset);var p=activePreview;
-                        if(asset.EndsWith(".blend"))Check(p.Mesh.Positions.Count==1160&&p.Mesh.TriangleIndices.Count==2316*3,"evaluated Blender objects");
-                        else if(asset.StartsWith("Cube"))Check(p.Mesh?.TriangleIndices.Count>0&&p.Info.Contains("StaticMesh"),"Unreal geometry");
+                        if(asset.EndsWith(".blend")){blend=p;Check(p.Mesh.Positions.Count==1160&&p.Mesh.TriangleIndices.Count==2316*3,"evaluated Blender objects");}
+                        else if(asset.StartsWith("Cube")){cube=p;Check(p.Mesh?.TriangleIndices.Count>0&&p.Info.Contains("StaticMesh"),"Unreal geometry");}
                         else if(asset.StartsWith("AICON"))Check(p.Image?.PixelWidth==64&&p.Info.Contains("Texture2D"),"Unreal pixels");
                         else {
                             Check(p.Text?.Length>100&&p.Info.Contains("Material"),"Unreal material properties");
@@ -199,6 +220,14 @@ namespace DiskScan {
                             tools.Children.OfType<Button>().Single(b=>b.Content.ToString()=="对象属性").RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
                             Check(stage.Children.OfType<TextBox>().Single().Text.Contains("StaticMesh"),"Unreal properties toggle");
                         }
+                    }
+                    if(cube!=null&&blend!=null) {
+                        await Select("PreviewTest.blend");Check(ReferenceEquals(blend,activePreview),"cached Blender scene");
+                        await Select("Cube.uasset");Check(ReferenceEquals(cube,activePreview),"cached UE geometry");
+                        previews.Clear();
+                        await Select("PreviewTest.blend");Check(!ReferenceEquals(blend,activePreview)&&activePreview.Mesh!=null,"fresh Blender decode");
+                        await Select("Cube.uasset");Check(!ReferenceEquals(cube,activePreview)&&activePreview.Mesh!=null,"fresh UE decode");
+                        Check(Plugins.UnrealStarts==1&&Plugins.BlenderStarts==1,"one engine launch per type across decodes");
                     }
                 }
                 StopPreview();
@@ -212,7 +241,15 @@ namespace DiskScan {
                 if(large)await Task.Run(()=>LargePreview(dir));
                 Console.WriteLine("PASS");
                 Window.Close();
-            }catch(Exception ex){Console.WriteLine(ex.ToString());Environment.Exit(1);}
+            }catch(Exception ex){Console.WriteLine(ex.ToString());StopPreview();if(externalPreview)Plugins.Close();Environment.Exit(1);}
+        }
+        static T FindChild<T>(DependencyObject root) where T:DependencyObject {
+            for(int i=0;i<VisualTreeHelper.GetChildrenCount(root);i++){
+                var child=VisualTreeHelper.GetChild(root,i);
+                if(child is T match)return match;
+                var found=FindChild<T>(child);if(found!=null)return found;
+            }
+            return null;
         }
     }
 }
