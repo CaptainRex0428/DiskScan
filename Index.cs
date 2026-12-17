@@ -10,7 +10,7 @@ using System.Security.Principal;
 namespace DiskScan {
     // Extra classification is reconstructed when loading a v1.1 snapshot.
     internal static class Assets {
-        public static readonly string[] Labels={"全部资产","Unreal","贴图","模型","音频","视频","着色器","脚本与配置"};
+        public static readonly string[] Labels={"全部资产","Unreal","贴图","模型","音频","视频","着色器","脚本与配置","Unity"};
         public static readonly string[][] Extensions={
             new string[0],
             "uasset umap".Split(' '),
@@ -19,7 +19,8 @@ namespace DiskScan {
             "wav mp3 ogg flac aac m4a opus aif aiff wma".Split(' '),
             "mp4 mov m4v avi webm mkv wmv".Split(' '),
             "usf ush hlsl hlsli glsl frag vert geom comp cginc shader shadergraph wgsl compute gdshader".Split(' '),
-            "uproject uplugin ini json yaml yml cs cpp h hpp lua py gd godot tscn tres prefab mat unity anim meta usda xml".Split(' ')
+            "uproject uplugin ini json yaml yml cs cpp h hpp lua py gd godot tscn tres usda xml".Split(' '),
+            "unity prefab mat anim controller asset meta asmdef".Split(' ')
         };
         static readonly Dictionary<string,byte> Groups=new Dictionary<string,byte>(StringComparer.OrdinalIgnoreCase);
         static Assets(){

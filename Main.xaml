@@ -220,6 +220,9 @@
     <Button Name="FormatMenu" DockPanel.Dock="Right" Margin="8,0,0,0" Style="{StaticResource outline}" Padding="11,3">
      <StackPanel Orientation="Horizontal"><TextBlock Text="全部格式" Name="FormatText"/><TextBlock Style="{StaticResource glyph}" Text="&#xE70D;" Margin="8,0,0,0" FontSize="10"/></StackPanel>
     </Button>
+    <Button Name="Mini" DockPanel.Dock="Right" Margin="6,0,0,0" Padding="9,3" Style="{StaticResource outline}" ToolTip="按需载入当前列表可见行的贴图、Unreal 和 Blender 缩略图">
+     <StackPanel Orientation="Horizontal"><TextBlock Style="{StaticResource glyph}" Text="&#xEB9F;"/><TextBlock Text="缩略图" Margin="6,0,0,0"/></StackPanel>
+    </Button>
     <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Left">
      <Border Background="#F0F3F8" CornerRadius="8" Padding="3"><StackPanel Name="Families" Orientation="Horizontal" Height="30"/></Border>
     </Viewbox>
@@ -276,8 +279,9 @@
       <DataGridTemplateColumn Header="名称" Width="1.4*" MinWidth="65">
        <DataGridTemplateColumn.CellTemplate><DataTemplate>
         <DockPanel Margin="12,0,4,0" VerticalAlignment="Center">
-         <Grid Width="18" Height="18" Margin="0,0,10,0">
-          <TextBlock FontFamily="Segoe MDL2 Assets" Text="{Binding Icon}" Foreground="{Binding Tint}" FontSize="16" VerticalAlignment="Center" Visibility="{Binding FileVisible}"/>
+         <Grid Width="{Binding SymbolSize}" Height="{Binding SymbolSize}" Margin="0,0,10,0">
+          <TextBlock FontFamily="Segoe MDL2 Assets" Text="{Binding Icon}" Foreground="{Binding Tint}" FontSize="16" VerticalAlignment="Center" HorizontalAlignment="Center" Visibility="{Binding FileVisible}"/>
+          <Image Source="{Binding Thumbnail}" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
           <Canvas Width="18" Height="18" Visibility="{Binding FolderVisible}">
            <Path Fill="#E7951D" Data="M0,4 Q0,2 2,2 L7,2 9,4 16,4 Q18,4 18,6 L18,13 0,13 Z"/>
            <Path Fill="#FFBF49" Data="M0,6 L18,6 18,14 Q18,16 16,16 L2,16 Q0,16 0,14 Z"/>

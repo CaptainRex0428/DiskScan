@@ -34,7 +34,14 @@ namespace DiskScan {
             b.BorderBrush=yes?Brush("#E1E7F0"):Brushes.Transparent;
         }
     }
-    internal sealed class Row {
+    internal sealed class Row : System.ComponentModel.INotifyPropertyChanged {
+        public event System.ComponentModel.PropertyChangedEventHandler PropertyChanged;
+        public ImageSource Thumbnail{get;private set;}
+        public double SymbolSize=>Thumbnail==null?18:44;
+        public void ShowThumbnail(ImageSource source){
+            Thumbnail=source;
+            PropertyChanged?.Invoke(this,new System.ComponentModel.PropertyChangedEventArgs(""));
+        }
         public Hit Hit;
         public double Fraction {get;}
         public string Percent=>Ui.P(Fraction);
@@ -42,7 +49,7 @@ namespace DiskScan {
         public string Date=>Hit.Date;
         public string Location=>Hit.Location;
         public string Value=>Ui.F(Hit.Size);
-        public Visibility FileVisible=>Hit.E.Folder?Visibility.Collapsed:Visibility.Visible;
+        public Visibility FileVisible=>Hit.E.Folder||Thumbnail!=null?Visibility.Collapsed:Visibility.Visible;
         public Visibility FolderVisible=>Hit.E.Folder?Visibility.Visible:Visibility.Collapsed;
         public string Icon=>Hit.E.Folder?"\uE8D5":Hit.E.Kind==0?"\uE714":Hit.E.Kind==1?"\uEB9F":Hit.E.Kind==2?"\uE8D6":Hit.E.Kind==4?"\uF012":"\uE8A5";
         public Brush Tint=>Hit.E.Folder?Amber:Ui.KColors[Hit.E.Kind];

@@ -78,7 +78,7 @@ namespace DiskScan {
                     p.DecodeBytes(MediaTools.Frame(path,true,ct),ct);
                     p.Hint="首帧  ·  播放取决于 Windows 解码器";
                 }catch(Exception ex) when(!(ex is OperationCanceledException)) {}
-            }else if(group==6||group==7) {
+            }else if(group==6||group==7||group==8) {
                 using(var s=Open(path)) {
                     var bytes=Prefix(s,196608,ct);
                     bool unicode=bytes.Length>1 && ((bytes[0]==255&&bytes[1]==254)||(bytes[0]==254&&bytes[1]==255));
@@ -176,11 +176,16 @@ namespace DiskScan {
             }
             Info=kind+(Image!=null?"  ·  "+Width+" × "+Height:"");
             Hint=Image!=null?"Unreal 编辑器内嵌缩略图":"未找到可用缩略图  ·  未启动编辑器";
-            if(Image==null) {
-                var names=Encoding.ASCII.GetString(b,0,Math.Min(524288,b.Length));
-                var refs=names.Split('\0').Where(s=>(s.StartsWith("/Game/")||s.StartsWith("/Script/")||s.StartsWith("/Engine/"))&&s.Length<=240&&s.All(c=>c>31&&c<127)).Distinct().Take(32).ToArray();
-                Text=kind+"\n\n"+(refs.Length==0?"当前包没有可提取的编辑器缩略图。":"包内路径片段\n\n"+string.Join("\n",refs));
+            var paths=new List<string>();
+            for(int i=4;i<Math.Min(1048576,b.Length)-8 && paths.Count<48;i++) {
+                if(b[i]!=47) continue;
+                int pos=i-4;
+                string value=UEString(b,ref pos);
+                if(value==null||value.Length>240||value.Any(c=>char.IsControl(c)))continue;
+                if(value.StartsWith("/Game/")||value.StartsWith("/Engine/")||value.StartsWith("/Script/"))
+                    if(!paths.Contains(value))paths.Add(value);
             }
+            Text=kind+"\n\n"+(paths.Count==0?"当前包没有提取到可识别的路径片段。":"包内路径片段（非完整依赖表）\n\n"+string.Join("\n",paths));
         }
         void Blend(string file,CancellationToken ct) {
             byte[] b;

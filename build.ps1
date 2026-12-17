@@ -1,4 +1,4 @@
-param([switch]$Check)
+param([switch]$Check,[switch]$Test)
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $PSScriptRoot
 $framework = Join-Path ([Environment]::GetFolderPath('ProgramFilesX86')) 'Reference Assemblies\Microsoft\Framework\.NETFramework\v4.8'
@@ -10,7 +10,12 @@ $opts = @('/noconfig','/nostdlib','/langversion:latest','/nologo','/platform:x64
 if ($Check) {
   dotnet $compiler @opts @refs '/target:exe' '/out:Check.exe' 'Index.cs' 'Check.cs'
 } else {
-  dotnet $compiler @opts @refs '/target:winexe' '/win32manifest:app.manifest' '/win32icon:DiskScan.ico' '/out:DiskScan.exe' '/resource:Main.xaml,Main.xaml' 'Index.cs' 'Query.cs' 'Main.cs' 'Charts.cs' 'Recycle.cs' 'Removal.cs' 'AssetReader.cs' 'UnitySummary.cs' 'ModelReader.cs' 'Studio.cs'
+  $sources = @('Index.cs','Query.cs','Main.cs','Charts.cs','Recycle.cs','Removal.cs','AssetReader.cs','UnitySummary.cs','ModelReader.cs','Studio.cs')
+  if ($Test) {
+    dotnet $compiler @opts @refs '/target:exe' '/main:DiskScan.AssetTests' '/out:AssetTests.exe' '/resource:Main.xaml,Main.xaml' @sources 'AssetTests.cs'
+  } else {
+    dotnet $compiler @opts @refs '/target:winexe' '/win32manifest:app.manifest' '/win32icon:DiskScan.ico' '/out:DiskScan.exe' '/resource:Main.xaml,Main.xaml' @sources
+  }
 }
 if ($LASTEXITCODE -ne 0) {throw 'Compilation failed'}
 

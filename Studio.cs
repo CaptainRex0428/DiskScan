@@ -24,6 +24,58 @@ namespace DiskScan {
         SoundPlayer sound;
         CancellationTokenSource previewRequest=new CancellationTokenSource();
         readonly SemaphoreSlim decoding=new SemaphoreSlim(2);
+        readonly SemaphoreSlim miniSlots=new SemaphoreSlim(2);
+        readonly System.Collections.Generic.Dictionary<DataGridRow,CancellationTokenSource> miniTasks=
+            new System.Collections.Generic.Dictionary<DataGridRow,CancellationTokenSource>();
+        bool mini;
+        void CancelMini(DataGridRow line) {
+            if(miniTasks.TryGetValue(line,out var pending)){pending.Cancel();miniTasks.Remove(line);}
+        }
+        void CancelAllMinis() {
+            foreach(var task in miniTasks.Values)task.Cancel();
+            miniTasks.Clear();
+        }
+        async void Miniature(DataGridRow line) {
+            CancelMini(line);
+            var row=line.Item as Row;
+            if(row==null||row.Thumbnail!=null||!mini||!assetView||closing||busy||
+                (row.Hit.E.Asset!=1&&row.Hit.E.Asset!=2&&!row.Name.EndsWith(".blend",StringComparison.OrdinalIgnoreCase))||
+                (row.Hit.E.Asset==2&&row.Hit.E.Bytes>33554432))return;
+            var request=new CancellationTokenSource();
+            miniTasks[line]=request;
+            var token=request.Token;
+            try{
+                await Task.Delay(260,token);
+                await miniSlots.WaitAsync(token);
+                try {
+                    var source=await Task.Run(()=>{
+                        var image=Preview.Read(row.Hit.Full,token).Image;
+                        if(image==null)return null;
+                        token.ThrowIfCancellationRequested();
+                        double s=Math.Min(1,96.0/Math.Max(image.PixelWidth,image.PixelHeight));
+                        var thumb=new TransformedBitmap(image,new ScaleTransform(s,s));
+                        // Detach the small bitmap from the full-size source before retaining it.
+                        var converted=new FormatConvertedBitmap(thumb,PixelFormats.Bgra32,null,0);
+                        int w=converted.PixelWidth,h=converted.PixelHeight;
+                        var bytes=new byte[w*h*4];converted.CopyPixels(bytes,4*w,0);
+                        var result=BitmapSource.Create(w,h,96,96,PixelFormats.Bgra32,null,bytes,w*4);
+                        result.Freeze();return result;
+                    },token);
+                    if(source!=null&&!token.IsCancellationRequested&&line.Item==row)row.ShowThumbnail(source);
+                }finally{miniSlots.Release();}
+            }catch(Exception){ /* Keep the format icon for missing or unsupported thumbnails. */ }
+            finally{if(miniTasks.TryGetValue(line,out var pending)&&pending==request)miniTasks.Remove(line);request.Dispose();}
+        }
+        void SetMini(bool on) {
+            mini=on;CancelAllMinis();
+            Btn("Mini").Foreground=on?Ui.Blue:Ui.Grey;
+            Btn("Mini").Background=on?Ui.Brush("#E7F0FF"):Brushes.White;
+            table.RowHeight=assetView?(on?61:51):39;
+            foreach(Row row in table.Items) {
+                if(!on&&row.Thumbnail!=null)row.ShowThumbnail(null);
+                if(on&&table.ItemContainerGenerator.ContainerFromItem(row) is DataGridRow line)Miniature(line);
+            }
+        }
         void InitStudio() {
             stage=Get<Grid>("PreviewStage");tools=Get<StackPanel>("AssetTools");
             Ui.Active(Btn("Overview"),true);Ui.Active(Btn("BrowseAssets"),false);
@@ -31,19 +83,23 @@ namespace DiskScan {
             Bind("FormatMenu",Formats);Bind("ExpandPreview",()=>Expand(!expanded));
             Bind("CopyAsset",()=>{if(table.SelectedItem is Row r)Copy(r.Hit.Full);});
             Bind("LocateAsset",()=>{if(table.SelectedItem is Row r)Reveal(r.Hit);});
-            for(int i=0;i<Assets.Labels.Length;i++) {
+            table.SizeChanged+=(s,e)=>SizeList();
+            foreach(int i in new[]{0,1,8,2,3,4,5,6,7}) {
                 int j=i;
-                var b=new Button{Content=Assets.Labels[j],Padding=new Thickness(13,3,13,3),
+                var b=new Button{Content=Assets.Labels[j],Tag=j,Padding=new Thickness(11,3,11,3),
                     ToolTip=j==0?"全部支持的游戏资产格式":string.Join("  ",Assets.Extensions[j]).ToUpperInvariant()};
                 b.Click+=(s,e)=>{family=j;format="";jumpTo=null;FamilyButtons();Refresh(false);};
                 Get<StackPanel>("Families").Children.Add(b);
             }
             table.SelectionChanged+=(s,e)=>{if(assetView)PreviewSelected();};
-            Window.Closed+=(s,e)=>StopPreview();
+            table.LoadingRow+=(s,e)=>{if(mini)Miniature(e.Row);};
+            table.UnloadingRow+=(s,e)=>CancelMini(e.Row);
+            Bind("Mini",()=>SetMini(!mini));
+            Window.Closed+=(s,e)=>{CancelAllMinis();StopPreview();};
         }
         void FamilyButtons() {
             var panel=Get<StackPanel>("Families");
-            for(int i=0;i<panel.Children.Count;i++)Ui.Active((Button)panel.Children[i],i==family);
+            foreach(Button b in panel.Children)Ui.Active(b,(int)b.Tag==family);
             Txt("FormatText").Text=format==""?"全部格式":format.ToUpperInvariant();
             Btn("FormatMenu").Foreground=format==""?Ui.Grey:Ui.Blue;
         }
@@ -68,6 +124,12 @@ namespace DiskScan {
             Get<Border>("Inspector").Margin=new Thickness(expanded?0:14,0,0,12);
             Txt("ExpandIcon").Text=expanded?"\uE73F":"\uE740";
         }
+        void SizeList() {
+            if(!assetView||table.ActualWidth<190)return;
+            double w=table.ActualWidth<440?95:110;
+            table.Columns[3].Width=new DataGridLength(w);
+            table.Columns[0].Width=new DataGridLength(Math.Max(70,table.ActualWidth-w-SystemParameters.VerticalScrollBarWidth-2));
+        }
         void Studio(bool value) {
             if(assetView==value)return;
             assetView=value;
@@ -77,6 +139,7 @@ namespace DiskScan {
                 if(jumpTo==null) {family=0;format="";}
             }else {
                 StopPreview();
+                SetMini(false);
                 if(restoreChart&&!chartShown)ToggleChart();
                 if(previousQuery!=null) {settings=true;input.Text=previousQuery;settings=false;previousQuery=null;}
                 jumpTo=null;
@@ -88,13 +151,18 @@ namespace DiskScan {
             Get<DockPanel>("NormalBar").Visibility=Show(!value);
             Txt("Hint").Text=value?"搜索游戏资产，例如 *.fbx、T_Stone、*.uasset":"搜索文件或文件夹，支持 *.zip、多个关键词";
             foreach(int i in new[]{1,2,4,5})table.Columns[i].Visibility=Show(!value);
-            table.Columns[3].Width=new DataGridLength(value?110:119);
+            if(value)SizeList();
+            else {
+                table.Columns[0].Width=new DataGridLength(1.4,DataGridLengthUnitType.Star);
+                table.Columns[3].Width=new DataGridLength(119);
+            }
             table.RowHeight=value?51:39;
             table.UnselectAll();
             if(value){FamilyButtons();PreviewSelected();}
             Refresh(true);
         }
         void ResultsReady(){
+            SizeList();
             Txt("Counts").Text=page.Total.ToString("N0")+" 项资产   ·   "+Ui.F(page.Map.Total)+"   ·   包含子目录";
             if(jumpTo!=null) {
                 string name=jumpTo;jumpTo=null;
@@ -200,6 +268,14 @@ namespace DiskScan {
                 if(factor==1)pan.X=pan.Y=0;
             }
             img.MouseWheel+=(s,e)=>{Zoom(zoom.ScaleX*(e.Delta>0?1.21:.82645));e.Handled=true;};
+            if(!string.IsNullOrEmpty(p.Text)) {
+                var box=new TextBox{Text=p.Text,Background=Ui.Brush("#192234"),Foreground=Ui.Brush("#D5E6F9"),IsReadOnly=true,
+                    TextWrapping=TextWrapping.Wrap,FontFamily=new FontFamily("Consolas, Microsoft YaHei UI"),BorderThickness=new Thickness(0),
+                    Padding=new Thickness(12),VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Visibility=Visibility.Collapsed};
+                stage.Children.Add(box);
+                Tool("缩略图",()=>box.Visibility=Visibility.Collapsed);
+                Tool("包信息",()=>box.Visibility=Visibility.Visible);
+            }
             if(string.IsNullOrEmpty(p.Hint))Hint("滚轮缩放  ·  拖动平移  ·  A 查看透明度");
             int request=0;
             var all=new System.Collections.Generic.List<Button>();
